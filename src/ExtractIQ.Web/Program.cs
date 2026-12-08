@@ -58,3 +58,4 @@ app.MapRulesApi();
 
 app.Logger.LogInformation("ExtractIQ storage folder: {Root}", app.Services.GetRequiredService<StorageService>().Root);
 app.Run();
+//
