@@ -1,0 +1,17 @@
+# build output
+bin/
+obj/
+*.user
+.vs/
+
+# never commit stored drawings, test PDFs or databases
+Storage/
+samples/
+*.pdf
+!src/ExtractIQ.Web/wwwroot/lib/**/*.pdf
+*.bacpac
+*.mdf
+*.ldf
+
+# local settings with real server names or secrets
+appsettings.*.local.json
