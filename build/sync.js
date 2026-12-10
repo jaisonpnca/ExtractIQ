@@ -130,7 +130,7 @@ API.flush = async () => {
         API.apply(c.p, r);
       }
     }
-    if (todo.length) { RG.rows = null; if (location.hash === '#register' && RG.src === 'db') API.paintRegDb(); }
+    if (todo.length) { RG.rows = null; if (location.hash === '#register' && API.on) API.paintRegDb(); }
     API.show(err ? 'err' : 'ok', err ? 'Some pages were not saved: ' + err : undefined);
   } catch (e) {
     API.show('err', 'Not saved: ' + e.message + ' · retrying');
@@ -221,18 +221,14 @@ API.intelHTML = p => {
     ${row('Revision order', I.revRank != null ? `${I.revPrefix ? I.revPrefix + ' series' : 'Numbered'} · no. ${I.revNumber} · rank ${I.revRank}` : '')}</div></div>`;
 };
 
-/* ---------- register: pages, or the register saved on the server ---------- */
+/* ---------- register: the register saved on the server (the pages list is only a fallback when the server is not connected) ---------- */
 {
   const _v = V.register;
-  V.register = () => {
-    const tog = `<div class="seg"><button data-regsrc="pages" class="${RG.src === 'pages' ? 'on' : ''}">Pages</button><button data-regsrc="db" class="${RG.src === 'db' ? 'on' : ''}" ${API.on ? '' : 'disabled title="The local server is not connected"'}>Saved register</button></div>`;
-    if (RG.src === 'db') return API.regDbHTML(tog);
-    return _v().replace('<div class="row"><div class="seg xp">', '<div class="row">' + tog + '<div class="seg xp">');
-  };
+  V.register = () => API.on ? API.regDbHTML('') : _v();
   const _p = paintReg;
-  paintReg = () => RG.src === 'db' ? API.paintRegDb() : _p();
+  paintReg = () => API.on ? API.paintRegDb() : _p();
 }
-API.regDbHTML = tog => `<div class="wrap full"><div class="vh"><div><h1>Register</h1><p>Saved on the local server: one row per drawing with its latest revision. Every revision received is kept; open a drawing to see them all.</p></div><div class="row">${tog}<div class="seg xp"><span>Export</span><button id="rdbX">Excel</button><button id="rdbC">CSV</button></div><button class="btn sm" id="rdbR">Refresh</button></div></div>
+API.regDbHTML = tog => `<div class="wrap full"><div class="vh"><div><h1>Register</h1><p>Saved on the local server: one row per drawing with its latest revision. Each sheet of a multi-sheet PDF is its own drawing. Every revision received is kept; open a drawing to see them all.</p></div><div class="row">${tog}<div class="seg xp"><span>Export</span><button id="rdbX">Excel</button><button id="rdbC">CSV</button></div><button class="btn sm" id="rdbR">Refresh</button></div></div>
   <div class="flt"><input id="rdq" placeholder="Filter by number, title, discipline, sheet type, level or batch" value="${esc(RG.q)}" aria-label="Filter">
     <select class="sel" id="rdw" aria-label="Received">${[['', 'Any time'], ['24h', 'Last 24 hours'], ['7d', 'Last 7 days']].map(([v, l]) => `<option value="${v}" ${RG.win === v ? 'selected' : ''}>Received: ${l}</option>`).join('')}</select>
     <select class="sel" id="rdbt" aria-label="Batch"><option value="">All batches</option></select>
@@ -240,7 +236,7 @@ API.regDbHTML = tog => `<div class="wrap full"><div class="vh"><div><h1>Register
   <div class="sample" id="rdbS" style="margin:-4px 0 10px"></div>
   <div class="panel" style="padding:6px 10px"><div class="tw regw"><table class="regt"><thead id="rdh"></thead><tbody id="rdb"><tr><td style="padding:20px;color:var(--mute)">Loading…</td></tr></tbody></table></div></div>
   <div id="rdgap"></div></div>`;
-const RCOLS = [['DrawingNumber', 'Drawing Number', 'mono nw'], ['Title', 'Title', ''], ['LatestRevision', 'Latest rev', 'nw'], ['LatestStage', 'Stage', 'nw'], ['Discipline', 'Discipline', 'nw'], ['SheetTypeCode', 'Sheet type', 'nw'], ['Levels', 'Levels', ''], ['IssueCount', 'Revisions received', 'n'], ['FileName', 'File', ''], ['Received', 'Received', 'nw'], ['BatchKey', 'Batch', 'nw']];
+const RCOLS = [['DrawingNumber', 'Drawing Number', 'mono nw'], ['Title', 'Title', ''], ['LatestRevision', 'Latest rev', 'nw'], ['LatestStage', 'Stage', 'nw'], ['Discipline', 'Discipline', 'nw'], ['SheetTypeCode', 'Sheet type', 'nw'], ['Levels', 'Levels', ''], ['IssueCount', 'Revisions received', 'n'], ['FileName', 'File', ''], ['Sheet', 'Sheet', 'nw'], ['Received', 'Received', 'nw'], ['BatchKey', 'Batch', 'nw']];
 /* the server sends UTC times without a Z */
 const utcDate = s => s ? new Date(/(Z|[+-]\d\d:?\d\d)$/i.test(String(s)) ? s : s + 'Z') : null;
 const fmtRecv = s => { const d = utcDate(s); return d && !isNaN(d) ? d.toLocaleString([], { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : ''; };
@@ -248,7 +244,7 @@ const RWIN = { '24h': 864e5, '7d': 7 * 864e5 };
 const lvTxt = j => { try { return (JSON.parse(j || '[]') || []).join(', '); } catch (e) { return ''; } };
 const regDbRows = () => {
   const q = RG.q.trim().toLowerCase(), since = RWIN[RG.win] ? Date.now() - RWIN[RG.win] : 0;
-  const R = (RG.rows || []).map(r => ({ ...r, Levels: lvTxt(r.LevelsJson), Received: fmtRecv(r.LastIssuedUtc) }))
+  const R = (RG.rows || []).map(r => ({ ...r, Levels: lvTxt(r.LevelsJson), Sheet: (pageById(r.LatestPageKey) || {}).pageNo ?? '', Received: fmtRecv(r.LastIssuedUtc) }))
     .filter(r => (!RG.bt || r.BatchKey === RG.bt) && (!since || (utcDate(r.LastIssuedUtc) || 0) >= since) && (!q || RCOLS.map(c => r[c[0]] ?? '').join(' ').toLowerCase().includes(q)));
   if (RG.sort === 'new') R.sort((a, b) => (utcDate(b.LastIssuedUtc) || 0) - (utcDate(a.LastIssuedUtc) || 0));
   return R;
@@ -284,11 +280,11 @@ API.regHistory = async id => {
 };
 API.exportRegDb = kind => {
   const R = regDbRows(); if (!R.length) { toast('Nothing to export'); return; }
-  const n = regDbN(R), head = ['Drawing Number', 'Title', 'Latest revision', 'Stage', 'Discipline', 'Sheet type', 'Levels', 'Revisions received', ...Array.from({ length: n }, (_, i) => 'R' + (i + 1)), 'Issue date', 'File', 'Received', 'Batch'];
-  const rows = R.map(r => [r.DrawingNumber, r.Title, r.LatestRevision, r.LatestStage, r.Discipline || r.DisciplineCode, r.SheetTypeCode, r.Levels, r.IssueCount, ...Array.from({ length: n }, (_, i) => r['R' + (i + 1)] || ''), r.IssueDate ? String(r.IssueDate).slice(0, 10) : '', r.FileName, r.Received, r.BatchKey].map(v => v ?? ''));
+  const n = regDbN(R), head = ['Drawing Number', 'Title', 'Latest revision', 'Stage', 'Discipline', 'Sheet type', 'Levels', 'Revisions received', ...Array.from({ length: n }, (_, i) => 'R' + (i + 1)), 'Issue date', 'File', 'Sheet', 'Received', 'Batch'];
+  const rows = R.map(r => [r.DrawingNumber, r.Title, r.LatestRevision, r.LatestStage, r.Discipline || r.DisciplineCode, r.SheetTypeCode, r.Levels, r.IssueCount, ...Array.from({ length: n }, (_, i) => r['R' + (i + 1)] || ''), r.IssueDate ? String(r.IssueDate).slice(0, 10) : '', r.FileName, r.Sheet, r.Received, r.BatchKey].map(v => v ?? ''));
   const base = `ExtractIQ_saved_register_${stamp()}`;
   if (kind === 'csv') { download(base + '.csv', X.csv(head, rows), 'text/csv;charset=utf-8'); toast(`${R.length} drawings exported to CSV`); return; }
-  const blob = X.xlsx([{ name: 'Register', head, rows, widths: [26, 44, 10, 10, 16, 12, 20, 10, ...Array(n).fill(7), 12, 46, 20, 12] }]);
+  const blob = X.xlsx([{ name: 'Register', head, rows, widths: [26, 44, 10, 10, 16, 12, 20, 10, ...Array(n).fill(7), 12, 46, 7, 20, 12] }]);
   download(base + '.xlsx', [blob], blob.type); toast(`${R.length} drawings exported to Excel`);
 };
 
