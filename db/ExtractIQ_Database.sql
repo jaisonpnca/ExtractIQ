@@ -544,12 +544,14 @@ CREATE VIEW xiq.vRegister AS
 SELECT dw.DrawingId, dw.DrawingNumber, dw.ProjectNumber, dw.DisciplineCode, ds.Name AS Discipline,
        dw.ZoneCode, dw.SheetTypeCode, dw.LevelsJson, dw.Title, dw.LatestRevision, dw.LatestStage,
        di.IssueDate, dw.IssueCount, dw.LastIssuedUtc, di.PageId AS LatestPageId, pg.PageKey AS LatestPageKey, doc.FileName,
+       doc.UploadedAtUtc, bt.BatchKey,
        r.R1, r.R2, r.R3, r.R4, r.R5, r.R6, r.R7, r.R8, r.R9, r.R10, r.R11, r.R12, r.R13, r.R14, r.R15
 FROM xiq.Drawings dw
 LEFT JOIN xiq.Disciplines   ds  ON ds.Code = dw.DisciplineCode
 LEFT JOIN xiq.DrawingIssues di  ON di.DrawingIssueId = dw.LatestIssueId
 LEFT JOIN xiq.Pages         pg  ON pg.PageId = di.PageId
 LEFT JOIN xiq.Documents     doc ON doc.DocumentId = pg.DocumentId
+LEFT JOIN xiq.Batches       bt  ON bt.BatchId = doc.BatchId
 LEFT JOIN (
     SELECT PageId,
        MAX(CASE WHEN Seq = 1  THEN RevCode END) AS R1,  MAX(CASE WHEN Seq = 2  THEN RevCode END) AS R2,

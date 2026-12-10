@@ -8,9 +8,9 @@ const API = {
   linesSent: new Set(),   // pages whose cell lines are stored
   failed: new Map(),      // page id → signature that the server refused (not retried until it changes)
   tplSent: new Map(), fdSent: '', rvSent: '', batchSent: new Map(),
-  dup: [], checks: {}
+  dup: [], rep: [], checks: {}
 };
-const RG = { src: 'pages', rows: null, gaps: null, sum: null, q: '' };
+const RG = { src: 'pages', rows: null, gaps: null, sum: null, q: '', win: '', bt: '', sort: 'new' };
 const RU = { tab: 'numberformats', data: null, busy: false, test: '' };
 
 API.req = async (method, path, body, isForm) => {
@@ -177,6 +177,7 @@ API.ensureRaw = async ps => {
     let r;
     try { r = await API.uploadDoc(f, bid); }
     catch (e) { UP.failed++; UP.errors.push({ file: f.name, err: 'Not saved on the local server: ' + e.message }); return; }
+    if (r.replaced) { API.dropDoc(r.replacedDocumentId); API.rep.push(f.name + (r.replacedBatch ? ' (was in ' + r.replacedBatch + ')' : '')); }
     if (r.duplicate) { API.dup.push(f.name + (r.existingFile && r.existingFile !== f.name ? ' (stored as ' + r.existingFile + ')' : '')); return; }
     await _readOne(f, bid);
     let key = null; for (const [k, v] of fileRefs) if (v === f) key = k;
@@ -185,8 +186,9 @@ API.ensureRaw = async ps => {
   };
   const _readFiles = readFiles;
   readFiles = async files => {
-    API.dup = [];
+    API.dup = []; API.rep = [];
     await _readFiles(files);
+    if (API.rep.length) { const n = API.rep.length; setTimeout(() => toast(`${n} file${n === 1 ? '' : 's'} replaced the copy already on the server: ${API.rep.slice(0, 3).join(', ')}${n > 3 ? '…' : ''}`), 2200); }
     if (API.dup.length) { const n = API.dup.length; setTimeout(() => toast(`${n} file${n === 1 ? ' was' : 's were'} already on the server and skipped: ${API.dup.slice(0, 3).join(', ')}${n > 3 ? '…' : ''}`), 2800); }
     API.kick();
   };
@@ -231,13 +233,26 @@ API.intelHTML = p => {
   paintReg = () => RG.src === 'db' ? API.paintRegDb() : _p();
 }
 API.regDbHTML = tog => `<div class="wrap full"><div class="vh"><div><h1>Register</h1><p>Saved on the local server: one row per drawing with its latest revision. Every revision received is kept; open a drawing to see them all.</p></div><div class="row">${tog}<div class="seg xp"><span>Export</span><button id="rdbX">Excel</button><button id="rdbC">CSV</button></div><button class="btn sm" id="rdbR">Refresh</button></div></div>
-  <div class="flt"><input id="rdq" placeholder="Filter by number, title, discipline, sheet type or level" value="${esc(RG.q)}" aria-label="Filter"></div>
+  <div class="flt"><input id="rdq" placeholder="Filter by number, title, discipline, sheet type, level or batch" value="${esc(RG.q)}" aria-label="Filter">
+    <select class="sel" id="rdw" aria-label="Received">${[['', 'Any time'], ['24h', 'Last 24 hours'], ['7d', 'Last 7 days']].map(([v, l]) => `<option value="${v}" ${RG.win === v ? 'selected' : ''}>Received: ${l}</option>`).join('')}</select>
+    <select class="sel" id="rdbt" aria-label="Batch"><option value="">All batches</option></select>
+    <select class="sel" id="rds" aria-label="Sort">${[['new', 'Newest first'], ['num', 'Drawing number']].map(([v, l]) => `<option value="${v}" ${RG.sort === v ? 'selected' : ''}>Sort: ${l}</option>`).join('')}</select></div>
   <div class="sample" id="rdbS" style="margin:-4px 0 10px"></div>
   <div class="panel" style="padding:6px 10px"><div class="tw regw"><table class="regt"><thead id="rdh"></thead><tbody id="rdb"><tr><td style="padding:20px;color:var(--mute)">Loading…</td></tr></tbody></table></div></div>
   <div id="rdgap"></div></div>`;
-const RCOLS = [['DrawingNumber', 'Drawing Number', 'mono nw'], ['Title', 'Title', ''], ['LatestRevision', 'Latest rev', 'nw'], ['LatestStage', 'Stage', 'nw'], ['Discipline', 'Discipline', 'nw'], ['SheetTypeCode', 'Sheet type', 'nw'], ['Levels', 'Levels', ''], ['IssueCount', 'Revisions received', 'n'], ['FileName', 'File', '']];
+const RCOLS = [['DrawingNumber', 'Drawing Number', 'mono nw'], ['Title', 'Title', ''], ['LatestRevision', 'Latest rev', 'nw'], ['LatestStage', 'Stage', 'nw'], ['Discipline', 'Discipline', 'nw'], ['SheetTypeCode', 'Sheet type', 'nw'], ['Levels', 'Levels', ''], ['IssueCount', 'Revisions received', 'n'], ['FileName', 'File', ''], ['Received', 'Received', 'nw'], ['BatchKey', 'Batch', 'nw']];
+/* the server sends UTC times without a Z */
+const utcDate = s => s ? new Date(/(Z|[+-]\d\d:?\d\d)$/i.test(String(s)) ? s : s + 'Z') : null;
+const fmtRecv = s => { const d = utcDate(s); return d && !isNaN(d) ? d.toLocaleString([], { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : ''; };
+const RWIN = { '24h': 864e5, '7d': 7 * 864e5 };
 const lvTxt = j => { try { return (JSON.parse(j || '[]') || []).join(', '); } catch (e) { return ''; } };
-const regDbRows = () => { const q = RG.q.trim().toLowerCase(); return (RG.rows || []).map(r => ({ ...r, Levels: lvTxt(r.LevelsJson) })).filter(r => !q || RCOLS.map(c => r[c[0]] ?? '').join(' ').toLowerCase().includes(q)); };
+const regDbRows = () => {
+  const q = RG.q.trim().toLowerCase(), since = RWIN[RG.win] ? Date.now() - RWIN[RG.win] : 0;
+  const R = (RG.rows || []).map(r => ({ ...r, Levels: lvTxt(r.LevelsJson), Received: fmtRecv(r.LastIssuedUtc) }))
+    .filter(r => (!RG.bt || r.BatchKey === RG.bt) && (!since || (utcDate(r.LastIssuedUtc) || 0) >= since) && (!q || RCOLS.map(c => r[c[0]] ?? '').join(' ').toLowerCase().includes(q)));
+  if (RG.sort === 'new') R.sort((a, b) => (utcDate(b.LastIssuedUtc) || 0) - (utcDate(a.LastIssuedUtc) || 0));
+  return R;
+};
 const regDbN = R => { let n = 0; R.forEach(r => { for (let i = 15; i >= 1; i--) if (r['R' + i]) { n = Math.max(n, i); break; } }); return n; };
 API.paintRegDb = async () => {
   const body = $('#rdb'); if (!body) return;
@@ -246,6 +261,8 @@ API.paintRegDb = async () => {
     catch (e) { body.innerHTML = `<tr><td style="padding:20px;color:var(--red)">The register could not be loaded: ${esc(e.message)}</td></tr>`; return; }
     if (!$('#rdb')) return;
   }
+  { const bs = [...new Set((RG.rows || []).map(r => r.BatchKey).filter(Boolean))].sort().reverse(), sel = $('#rdbt');
+    if (sel && sel.options.length !== bs.length + 1) { if (RG.bt && !bs.includes(RG.bt)) RG.bt = ''; sel.innerHTML = '<option value="">All batches</option>' + bs.map(b => `<option value="${esc(b)}" ${RG.bt === b ? 'selected' : ''}>${esc(b)}</option>`).join(''); } }
   const R = regDbRows(), n = regDbN(R);
   $('#rdh').innerHTML = `<tr>${RCOLS.slice(0, 3).map(c => `<th>${c[1]}</th>`).join('')}${Array.from({ length: n }, (_, i) => `<th class="rc">R${i + 1}</th>`).join('')}${RCOLS.slice(3).map(c => `<th class="${c[2] === 'n' ? 'n' : ''}">${c[1]}</th>`).join('')}</tr>`;
   const td = (r, c) => `<td class="${c[2]}" ${c[0] === 'FileName' ? 'style="overflow-wrap:anywhere;min-width:200px"' : ''}>${esc(r[c[0]] ?? '')}</td>`;
@@ -261,17 +278,17 @@ API.regHistory = async id => {
   try { H = await API.req('GET', '/register/' + id + '/history'); } catch (e) { toast('History could not be loaded: ' + e.message); return; }
   const d = (RG.rows || []).find(r => r.DrawingId === id) || {};
   $('#moT').textContent = (d.DrawingNumber || 'Drawing') + ' · revisions received';
-  const fmt = s => s ? new Date(s).toLocaleString() : '';
+  const fmt = s => fmtRecv(s);
   $('#moB').innerHTML = `<div class="hist"><p class="sample">${esc(d.Title || '')}</p><div class="tw"><table><thead><tr><th>Rev</th><th>Rank</th><th>Stage</th><th>Title</th><th>Issue date</th><th>Saved</th><th>File</th><th></th><th></th></tr></thead><tbody>${H.map(h => `<tr><td class="mono"><b>${esc(h.Revision || '')}</b></td><td class="n">${h.RevRank ?? ''}</td><td>${esc(h.StageCode || '')}</td><td>${esc(h.Title || '')}</td><td class="nw">${h.IssueDate ? esc(String(h.IssueDate).slice(0, 10)) : ''}</td><td class="nw">${esc(fmt(h.ReceivedAtUtc))}</td><td style="overflow-wrap:anywhere">${esc(h.FileName || '')}</td><td>${h.IsLatest ? '<span class="pill p-ok">Latest</span>' : ''}${h.IsConflict ? '<span class="pill p-err">Same revision, different file</span>' : ''}</td><td>${pageById(h.PageKey) ? `<button class="btn sm" data-rhopen="${h.PageKey}">Open</button>` : ''}</td></tr>`).join('')}</tbody></table></div></div>`;
   mo.classList.add('show');
 };
 API.exportRegDb = kind => {
   const R = regDbRows(); if (!R.length) { toast('Nothing to export'); return; }
-  const n = regDbN(R), head = ['Drawing Number', 'Title', 'Latest revision', 'Stage', 'Discipline', 'Sheet type', 'Levels', 'Revisions received', ...Array.from({ length: n }, (_, i) => 'R' + (i + 1)), 'Issue date', 'File', 'Last saved'];
-  const rows = R.map(r => [r.DrawingNumber, r.Title, r.LatestRevision, r.LatestStage, r.Discipline || r.DisciplineCode, r.SheetTypeCode, r.Levels, r.IssueCount, ...Array.from({ length: n }, (_, i) => r['R' + (i + 1)] || ''), r.IssueDate ? String(r.IssueDate).slice(0, 10) : '', r.FileName, r.LastIssuedUtc ? new Date(r.LastIssuedUtc).toLocaleString() : ''].map(v => v ?? ''));
+  const n = regDbN(R), head = ['Drawing Number', 'Title', 'Latest revision', 'Stage', 'Discipline', 'Sheet type', 'Levels', 'Revisions received', ...Array.from({ length: n }, (_, i) => 'R' + (i + 1)), 'Issue date', 'File', 'Received', 'Batch'];
+  const rows = R.map(r => [r.DrawingNumber, r.Title, r.LatestRevision, r.LatestStage, r.Discipline || r.DisciplineCode, r.SheetTypeCode, r.Levels, r.IssueCount, ...Array.from({ length: n }, (_, i) => r['R' + (i + 1)] || ''), r.IssueDate ? String(r.IssueDate).slice(0, 10) : '', r.FileName, r.Received, r.BatchKey].map(v => v ?? ''));
   const base = `ExtractIQ_saved_register_${stamp()}`;
   if (kind === 'csv') { download(base + '.csv', X.csv(head, rows), 'text/csv;charset=utf-8'); toast(`${R.length} drawings exported to CSV`); return; }
-  const blob = X.xlsx([{ name: 'Register', head, rows, widths: [26, 44, 10, 10, 16, 12, 20, 10, ...Array(n).fill(7), 12, 46, 18] }]);
+  const blob = X.xlsx([{ name: 'Register', head, rows, widths: [26, 44, 10, 10, 16, 12, 20, 10, ...Array(n).fill(7), 12, 46, 20, 12] }]);
   download(base + '.xlsx', [blob], blob.type); toast(`${R.length} drawings exported to Excel`);
 };
 
@@ -350,5 +367,46 @@ view.addEventListener('input', e => {
   if (t.id === 'ruTest') { RU.test = t.value; API.ruTest(); return; }
   if (t.dataset && t.dataset.ru) { const [i, k] = t.dataset.ru.split('|'), c = RU_DEF[RU.tab].cols.find(x => x[0] === k); RU.data[RU.tab][+i][k] = c[3] === 'bool' ? t.checked : c[3] === 'int' ? (t.value.trim() === '' ? null : +t.value) : t.value; if (RU.tab === 'numberformats') API.ruTest(); }
 });
-view.addEventListener('change', e => { const t = e.target; if (t.type === 'checkbox' && t.dataset && t.dataset.ru) { const [i, k] = t.dataset.ru.split('|'); RU.data[RU.tab][+i][k] = t.checked; } });
+view.addEventListener('change', e => { const t = e.target; if (t.id === 'rdw') { RG.win = t.value; API.paintRegDb(); return; } if (t.id === 'rdbt') { RG.bt = t.value; API.paintRegDb(); return; } if (t.id === 'rds') { RG.sort = t.value; API.paintRegDb(); return; } if (t.type === 'checkbox' && t.dataset && t.dataset.ru) { const [i, k] = t.dataset.ru.split('|'); RU.data[RU.tab][+i][k] = t.checked; } });
 mo.addEventListener('click', e => { const b = e.target.closest('[data-rhopen]'); if (b) { e.stopPropagation(); openPage(+b.dataset.rhopen); } });
+
+/* a re-upload replaced a stored document: drop its pages here (the server already removed them and their register entries) */
+API.dropDoc = docId => {
+  const old = S.pages.filter(p => p.docId === docId); if (!old.length) return;
+  const gone = new Set(old.map(p => p.id));
+  for (let i = S.pages.length - 1; i >= 0; i--) if (gone.has(S.pages[i].id)) S.pages.splice(i, 1);
+  old.forEach(p => { API.sent.delete(p.id); API.full.delete(p.id); API.linesSent.delete(p.id); API.failed.delete(p.id); if (p.docKey) { fileRefs.delete(p.docKey); docCache.delete(p.docKey); } });
+  if (gone.has(WS.sel)) { WS.sel = null; WS.shownSel = null; }
+  RG.rows = null; RG.gaps = null; RG.sum = null;
+};
+
+/* Clear the workspace: removes the pages of the batch shown (or of every batch) so a new set can be uploaded.
+   On the server it also removes their register entries and stored PDFs. Templates, rules and settings stay. */
+API.clearWorkspace = async () => {
+  if (UP.running) { toast('Wait for the upload to finish first'); return; }
+  const b = curBatch(), all = b === 'all';
+  const ps = all ? S.pages.slice() : S.pages.filter(p => p.batch === b);
+  if (!ps.length) { toast('Nothing to clear'); return; }
+  const ver = ps.filter(p => p.status === 'Verified').length;
+  if (!confirm(`Clear ${all ? 'ALL batches' : 'batch ' + b}?\n\n${ps.length} page${ps.length === 1 ? '' : 's'} will be removed` +
+    (ver ? `, ${ver} of them verified and in the register` : '') +
+    (API.on ? ', and their PDFs deleted from the server' : '') +
+    '.\nTemplates, drawing rules and settings are kept.\n\nThis cannot be undone.')) return;
+  while (API.busy) await new Promise(r => setTimeout(r, 100));   // let a running save finish first
+  API.busy = true;
+  try {
+    if (API.on) { API.show('saving', 'Clearing…'); await API.req('POST', '/workspace/clear', { batch: all ? null : b }); }
+    const gone = new Set(ps.map(p => p.id));
+    for (let i = S.pages.length - 1; i >= 0; i--) if (gone.has(S.pages[i].id)) S.pages.splice(i, 1);
+    ps.forEach(p => { API.sent.delete(p.id); API.full.delete(p.id); API.linesSent.delete(p.id); API.failed.delete(p.id); if (p.docKey) { fileRefs.delete(p.docKey); docCache.delete(p.docKey); } });
+    for (let i = S.batches.length - 1; i >= 0; i--) if (all || S.batches[i].id === b) { API.batchSent.delete(S.batches[i].id); S.batches.splice(i, 1); }
+    WS.sel = null; WS.shownSel = null; WS.batch = 'latest'; RG.rows = null; RG.gaps = null; RG.sum = null; RG.bt = '';
+    S.log.unshift([`Cleared ${all ? 'the workspace' : 'batch ' + b}: ${ps.length} page${ps.length === 1 ? '' : 's'}`, 'ExtractIQ', now()]);
+    if (API.on) API.show('ok');
+    render();
+    toast(`Workspace cleared · ${ps.length} page${ps.length === 1 ? '' : 's'} removed. You can upload a new set.`);
+  } catch (e) {
+    API.show('err', 'Not cleared: ' + e.message);
+    toast('Not cleared: ' + e.message);
+  } finally { API.busy = false; }
+};

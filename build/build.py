@@ -78,6 +78,16 @@ s = s[:ai_start] + ('<div class="panel" style="max-width:620px"><h3 style="margi
                     'Until then everything runs on rules, and nothing leaves this server.</p></div>') + s[ai_end:]
 rep("standalone · files stored in a local folder", "local server · files and data stay on this server")
 
+# workspace: Clear button (the register itself has no clear button)
+rep('<button class="btn sm" id="wDlB" title="Download all raw data of this batch as JSON Lines">⤓ Data</button></div>',
+    '<button class="btn sm" id="wDlB" title="Download all raw data of this batch as JSON Lines">⤓ Data</button>'
+    '<button class="btn sm" id="wClr" title="Remove the pages shown here (and from the register) so a new set can be uploaded" style="color:var(--red)">Clear</button></div>')
+rep("  if (id === 'wDlB') {", "  if (id === 'wClr') API.clearWorkspace();\n  if (id === 'wDlB') {")
+
+# batch ids must stay unique after a batch is cleared (they used to be counted from the number of batches)
+rep("'B-0' + (194 + S.batches.length)",
+    "'B-0' + Math.max(194 + S.batches.length, 1 + Math.max(0, ...S.batches.map(b => parseInt(String(b.id).slice(3)) || 0)))", 2)
+
 # start: load from the local server first, then draw the app
 rep("window.XIQ = { S, UP, WS, val, pageRecord, cells: id => cellsFor(pageById(id)) }; /* handle for the browser console */\nrender();",
     sync + "\nwindow.XIQ = { S, UP, WS, API, val, pageRecord, cells: id => cellsFor(pageById(id)) }; /* handle for the browser console */\n"

@@ -1,10 +1,11 @@
 using Dapper;
 using ExtractIQ.Web.Infrastructure;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
 
 namespace ExtractIQ.Web.Api;
 
-/// <summary>PDF files: upload (duplicates are skipped by SHA-256) and download.</summary>
+/// <summary>PDF files: upload and download. The same file sent twice in one drop is skipped; sent again in a later batch it replaces the stored copy (SHA-256).</summary>
 public static class DocumentsApi
 {
     public static void MapDocumentsApi(this WebApplication app)
@@ -12,7 +13,7 @@ public static class DocumentsApi
         var api = app.MapGroup("/api/documents");
 
         api.MapPost("/", async ([FromForm] IFormFile file, [FromForm] string batchKey, [FromForm] string? path, [FromForm] long? lastModified,
-            Db db, StorageService st, CancellationToken ct) =>
+            Db db, StorageService st, ILogger<StorageService> log, CancellationToken ct) =>
         {
             if (file is null || file.Length == 0) return Results.BadRequest(new { error = "No file was sent." });
             var batch = J.Cut(string.IsNullOrWhiteSpace(batchKey) ? "B-unknown" : batchKey.Trim(), 40)!;
@@ -22,11 +23,27 @@ public static class DocumentsApi
             {
                 await using var c = await db.OpenAsync(ct);
                 var existing = await c.QueryFirstOrDefaultAsync<DocRow>(
-                    "SELECT DocumentId, StoragePath, FileName FROM xiq.Documents WHERE Sha256 = @Sha;", new { Sha = sha });
+                    "SELECT d.DocumentId, d.StoragePath, d.FileName, b.BatchKey FROM xiq.Documents d JOIN xiq.Batches b ON b.BatchId = d.BatchId WHERE d.Sha256 = @Sha;", new { Sha = sha });
+
+                int? replacedId = null; string? replacedBatch = null, replacedFile = null;
                 if (existing is not null)
                 {
-                    StorageService.Discard(tmp);
-                    return Results.Ok(new { documentId = existing.DocumentId, sha256 = sha, duplicate = true, existingFile = existing.FileName });
+                    // the same file twice in one drop: keep the first
+                    if (string.Equals(existing.BatchKey, batch, StringComparison.OrdinalIgnoreCase))
+                    {
+                        StorageService.Discard(tmp);
+                        return Results.Ok(new { documentId = existing.DocumentId, sha256 = sha, duplicate = true, existingFile = existing.FileName });
+                    }
+
+                    // uploaded again in a later batch: the new upload replaces the stored copy, its pages and its register entries
+                    WorkspaceApi.Removed removed;
+                    await using (var tx = (SqlTransaction)await c.BeginTransactionAsync(ct))
+                    {
+                        removed = await WorkspaceApi.RemoveAsync(c, tx, null, existing.DocumentId, deleteBatches: false);
+                        await tx.CommitAsync(ct);
+                    }
+                    WorkspaceApi.DeleteFiles(st, removed.StoragePaths, log);
+                    replacedId = existing.DocumentId; replacedBatch = existing.BatchKey; replacedFile = existing.FileName;
                 }
 
                 var rel = st.Keep(tmp, batch, sha);
@@ -48,7 +65,7 @@ SELECT @Id;", new
                     Size = size,
                     Lm = lm
                 });
-                return Results.Ok(new { documentId = id, sha256 = sha, duplicate = false });
+                return Results.Ok(new { documentId = id, sha256 = sha, duplicate = false, replaced = replacedId is not null, replacedDocumentId = replacedId, replacedBatch, replacedFile });
             }
             catch
             {
@@ -74,5 +91,6 @@ SELECT @Id;", new
         public int DocumentId { get; set; }
         public string StoragePath { get; set; } = "";
         public string FileName { get; set; } = "";
+        public string BatchKey { get; set; } = "";
     }
 }
