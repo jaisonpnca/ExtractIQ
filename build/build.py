@@ -78,10 +78,10 @@ s = s[:ai_start] + ('<div class="panel" style="max-width:620px"><h3 style="margi
                     'Until then everything runs on rules, and nothing leaves this server.</p></div>') + s[ai_end:]
 rep("standalone · files stored in a local folder", "local server · files and data stay on this server")
 
-# workspace: Clear button (the register itself has no clear button)
-rep('<button class="btn sm" id="wDlB" title="Download all raw data of this batch as JSON Lines">⤓ Data</button></div>',
-    '<button class="btn sm" id="wDlB" title="Download all raw data of this batch as JSON Lines">⤓ Data</button>'
-    '<button class="btn sm" id="wClr" title="Remove the pages shown here (and from the register) so a new set can be uploaded" style="color:var(--red)">Clear</button></div>')
+# workspace: Clear button at the top, next to Choose files / Choose folder (the register itself has no clear button)
+rep('<span class="btn sm" id="pickD">Choose folder</span></div></div>',
+    '<span class="btn sm" id="pickD">Choose folder</span>'
+    '<button class="btn sm" id="wClr" title="Remove everything loaded in the workspace (the batch shown, or all batches) so a new set can be uploaded" style="color:var(--red);border-color:var(--red)">Clear workspace</button></div></div>')
 rep("  if (id === 'wDlB') {", "  if (id === 'wClr') API.clearWorkspace();\n  if (id === 'wDlB') {")
 
 # batch ids must stay unique after a batch is cleared (they used to be counted from the number of batches)
