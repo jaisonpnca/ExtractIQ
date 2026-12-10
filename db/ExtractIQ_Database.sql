@@ -191,7 +191,7 @@ CREATE TABLE xiq.Documents (
     BatchId         int NOT NULL REFERENCES xiq.Batches(BatchId),
     FileName        nvarchar(400) NOT NULL,
     RelativePath    nvarchar(800) NULL,                        -- path inside a dropped folder
-    StoragePath     nvarchar(800) NOT NULL,                    -- Storage\{BatchId}\{Sha256}.pdf
+    StoragePath     nvarchar(800) NOT NULL,                    -- Storage\{BatchId}\{Sha256}.pdf; empty when PDFs are not stored (Storage:SavePdfs off)
     Sha256          char(64) NOT NULL,                         -- same file = same value
     FileSizeBytes   bigint NOT NULL,
     LastModifiedUtc datetime2 NULL,
@@ -240,6 +240,7 @@ CREATE TABLE xiq.Pages (
     VerifiedBy      nvarchar(10) NULL,
     VerifiedAtUtc   datetime2 NULL,
     ExtractedAtUtc  datetime2 NOT NULL DEFAULT sysutcdatetime(),
+    WorkspaceClearedUtc datetime2 NULL,                        -- set when Clear workspace hides a page that is in the register (the page and its data stay)
     CONSTRAINT UX_Pages UNIQUE (DocumentId, PageNo),
     CONSTRAINT UX_Pages_Key UNIQUE (PageKey)
 );
@@ -544,7 +545,7 @@ CREATE VIEW xiq.vRegister AS
 SELECT dw.DrawingId, dw.DrawingNumber, dw.ProjectNumber, dw.DisciplineCode, ds.Name AS Discipline,
        dw.ZoneCode, dw.SheetTypeCode, dw.LevelsJson, dw.Title, dw.LatestRevision, dw.LatestStage,
        di.IssueDate, dw.IssueCount, dw.LastIssuedUtc, di.PageId AS LatestPageId, pg.PageKey AS LatestPageKey, doc.FileName,
-       doc.UploadedAtUtc, bt.BatchKey,
+       doc.UploadedAtUtc, bt.BatchKey, pg.PageNo, doc.RelativePath,
        r.R1, r.R2, r.R3, r.R4, r.R5, r.R6, r.R7, r.R8, r.R9, r.R10, r.R11, r.R12, r.R13, r.R14, r.R15
 FROM xiq.Drawings dw
 LEFT JOIN xiq.Disciplines   ds  ON ds.Code = dw.DisciplineCode

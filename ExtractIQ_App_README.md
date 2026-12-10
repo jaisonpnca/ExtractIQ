@@ -30,6 +30,8 @@ Edit `src/ExtractIQ.Web/appsettings.json`:
   - `localhost` for Developer edition
   - `(localdb)\\MSSQLLocalDB` for LocalDB
 - **Storage.Root:** the folder where the PDFs are kept. Each one is saved as `{batch}\{SHA-256}.pdf`. The folder is created if it does not exist.
+- **Storage.SavePdfs:** `false` by default. The PDFs are not kept; the register keeps the file name and the path of each PDF (the folder path inside a dropped folder). Set `"SavePdfs": true` to keep a copy of every PDF again (needed to open a sheet after the page is reloaded).
+- **Clear workspace** removes the pages shown in the Workspace. Pages already saved to the register stay in the database with all their data and in the register; they are only hidden from the Workspace. Uploading the same PDF again in a later batch replaces the earlier copy and its register entries.
 
 ## 3. Run
 

@@ -5,7 +5,10 @@ using Microsoft.Data.SqlClient;
 
 namespace ExtractIQ.Web.Api;
 
-/// <summary>PDF files: upload and download. The same file sent twice in one drop is skipped; sent again in a later batch it replaces the stored copy (SHA-256).</summary>
+/// <summary>
+/// PDF files: upload and download. The same file sent twice in one drop is skipped; sent again in a later batch it replaces the earlier copy (SHA-256).
+/// The PDF itself is stored only when Storage:SavePdfs is true; otherwise the file name and path are kept.
+/// </summary>
 public static class DocumentsApi
 {
     public static void MapDocumentsApi(this WebApplication app)
@@ -18,7 +21,9 @@ public static class DocumentsApi
             if (file is null || file.Length == 0) return Results.BadRequest(new { error = "No file was sent." });
             var batch = J.Cut(string.IsNullOrWhiteSpace(batchKey) ? "B-unknown" : batchKey.Trim(), 40)!;
 
-            var (tmp, sha, size) = await st.SaveTempAsync(file, ct);
+            string? tmp = null; string sha; long size;
+            if (st.SavePdfs) (tmp, sha, size) = await st.SaveTempAsync(file, ct);
+            else (sha, size) = await st.HashAsync(file, ct);
             try
             {
                 await using var c = await db.OpenAsync(ct);
@@ -31,7 +36,7 @@ public static class DocumentsApi
                     // the same file twice in one drop: keep the first
                     if (string.Equals(existing.BatchKey, batch, StringComparison.OrdinalIgnoreCase))
                     {
-                        StorageService.Discard(tmp);
+                        if (tmp is not null) StorageService.Discard(tmp);
                         return Results.Ok(new { documentId = existing.DocumentId, sha256 = sha, duplicate = true, existingFile = existing.FileName });
                     }
 
@@ -46,7 +51,7 @@ public static class DocumentsApi
                     replacedId = existing.DocumentId; replacedBatch = existing.BatchKey; replacedFile = existing.FileName;
                 }
 
-                var rel = st.Keep(tmp, batch, sha);
+                var rel = tmp is not null ? st.Keep(tmp, batch, sha) : "";   // empty = the PDF is not stored
                 DateTime? lm = lastModified is > 0 ? DateTimeOffset.FromUnixTimeMilliseconds(lastModified.Value).UtcDateTime : null;
                 var id = await c.ExecuteScalarAsync<int>(@"
 IF NOT EXISTS (SELECT 1 FROM xiq.Batches WHERE BatchKey = @Batch)
@@ -69,7 +74,7 @@ SELECT @Id;", new
             }
             catch
             {
-                StorageService.Discard(tmp);
+                if (tmp is not null) StorageService.Discard(tmp);
                 throw;
             }
         }).DisableAntiforgery();
@@ -80,6 +85,7 @@ SELECT @Id;", new
             var r = await c.QueryFirstOrDefaultAsync<DocRow>(
                 "SELECT DocumentId, StoragePath, FileName FROM xiq.Documents WHERE DocumentId = @Id;", new { Id = id });
             if (r is null) return Results.NotFound();
+            if (string.IsNullOrEmpty(r.StoragePath)) return Results.NotFound(new { error = "PDFs are not stored (Storage:SavePdfs is off). The register keeps the path of the original file." });
             var full = st.FullPath(r.StoragePath);
             if (!File.Exists(full)) return Results.NotFound(new { error = "The stored PDF is missing from the storage folder.", path = full });
             return Results.File(full, "application/pdf", enableRangeProcessing: true);

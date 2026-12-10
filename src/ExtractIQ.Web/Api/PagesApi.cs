@@ -74,6 +74,7 @@ SELECT p.PageKey, p.DocumentId, d.FileName, r.StateJson,
 FROM xiq.Pages p
 JOIN xiq.Documents d ON d.DocumentId = p.DocumentId
 LEFT JOIN xiq.PageRaw r ON r.PageId = p.PageId
+WHERE p.WorkspaceClearedUtc IS NULL
 ORDER BY p.PageId;", c) { CommandTimeout = 600 };
 
             http.Response.ContentType = "application/json; charset=utf-8";
@@ -105,7 +106,7 @@ ORDER BY p.PageId;", c) { CommandTimeout = 600 };
         api.MapGet("/intel", async (HttpContext http, Db db, CancellationToken ct) =>
         {
             await using var c = await db.OpenAsync(ct);
-            await using var cmd = new SqlCommand($"SELECT p.PageKey, {IntelColumns} FROM xiq.Pages p ORDER BY p.PageId;", c) { CommandTimeout = 600 };
+            await using var cmd = new SqlCommand($"SELECT p.PageKey, {IntelColumns} FROM xiq.Pages p WHERE p.WorkspaceClearedUtc IS NULL ORDER BY p.PageId;", c) { CommandTimeout = 600 };
             http.Response.ContentType = "application/json; charset=utf-8";
             await using var w = new Utf8JsonWriter(http.Response.Body);
             await using var rd = await cmd.ExecuteReaderAsync(CommandBehavior.SequentialAccess, ct);

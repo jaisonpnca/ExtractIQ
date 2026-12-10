@@ -69,13 +69,19 @@ public static class ConfigApi
                 .ToList();
 
             var batches = (await c.QueryAsync<(string BatchKey, string Name, int FileCount, string? Label)>(
-                "SELECT BatchKey, Name, FileCount, Label FROM xiq.Batches ORDER BY BatchId"))
+                @"SELECT b.BatchKey, b.Name, b.FileCount, b.Label FROM xiq.Batches b
+WHERE NOT EXISTS (SELECT 1 FROM xiq.Documents d JOIN xiq.Pages p ON p.DocumentId = d.DocumentId WHERE d.BatchId = b.BatchId)
+   OR EXISTS     (SELECT 1 FROM xiq.Documents d JOIN xiq.Pages p ON p.DocumentId = d.DocumentId WHERE d.BatchId = b.BatchId AND p.WorkspaceClearedUtc IS NULL)
+ORDER BY b.BatchId"))
                 .Select(b => new { id = b.BatchKey, name = b.Name, files = b.FileCount, at = b.Label ?? "" })
                 .ToList();
 
             var nextId = await c.ExecuteScalarAsync<int>(@"SELECT 1 + (SELECT MAX(v) FROM (VALUES
                 ((SELECT ISNULL(MAX(PageKey), 0) FROM xiq.Pages)),
                 ((SELECT ISNULL(MAX(TemplateKey), 0) FROM xiq.Templates))) AS t(v));");
+
+            // batch numbers must never be reused, including those of batches that were cleared from the workspace
+            var maxBatchNo = await c.ExecuteScalarAsync<int>("SELECT ISNULL(MAX(TRY_CAST(SUBSTRING(BatchKey, 3, 10) AS int)), 0) FROM xiq.Batches WHERE BatchKey LIKE N'B-%';");
 
             return Results.Ok(new
             {
@@ -86,7 +92,8 @@ public static class ConfigApi
                 checks,
                 batches,
                 settings,
-                nextId
+                nextId,
+                maxBatchNo
             });
         });
 

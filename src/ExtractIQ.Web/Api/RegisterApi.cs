@@ -19,6 +19,19 @@ public static class RegisterApi
             return Results.Ok(Dicts(await c.QueryAsync("SELECT * FROM xiq.vRegister ORDER BY DrawingNumber;")));
         });
 
+        // every field value read from the latest sheet of each drawing (shown as extra columns in the register)
+        api.MapGet("/fields", async (Db db) =>
+        {
+            await using var c = await db.OpenAsync();
+            return Results.Ok(Dicts(await c.QueryAsync(@"
+SELECT di.PageId, f.FieldName, f.Value, f.ValuesJson
+FROM xiq.Drawings dw
+JOIN xiq.DrawingIssues di ON di.DrawingIssueId = dw.LatestIssueId
+JOIN xiq.PageFields f ON f.PageId = di.PageId
+LEFT JOIN xiq.FieldDefs fd ON fd.FieldDefId = f.FieldDefId
+ORDER BY ISNULL(fd.SortOrder, 9999), f.FieldName;")));
+        });
+
         api.MapGet("/{drawingId:int}/history", async (int drawingId, Db db) =>
         {
             await using var c = await db.OpenAsync();

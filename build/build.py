@@ -86,7 +86,7 @@ rep("  if (id === 'wDlB') {", "  if (id === 'wClr') API.clearWorkspace();\n  if 
 
 # batch ids must stay unique after a batch is cleared (they used to be counted from the number of batches)
 rep("'B-0' + (194 + S.batches.length)",
-    "'B-0' + Math.max(194 + S.batches.length, 1 + Math.max(0, ...S.batches.map(b => parseInt(String(b.id).slice(3)) || 0)))", 2)
+    "'B-0' + Math.max(194 + S.batches.length, 1 + Math.max((typeof API !== 'undefined' && API.batchFloor) || 0, ...S.batches.map(b => parseInt(String(b.id).slice(3)) || 0)))", 2)
 
 # start: load from the local server first, then draw the app
 rep("window.XIQ = { S, UP, WS, val, pageRecord, cells: id => cellsFor(pageById(id)) }; /* handle for the browser console */\nrender();",

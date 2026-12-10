@@ -7,11 +7,15 @@ public sealed class StorageService
 {
     public string Root { get; }
 
+    /// <summary>Keep a copy of every uploaded PDF in the storage folder? Off for now (Storage:SavePdfs): the register keeps the file name and path only.</summary>
+    public bool SavePdfs { get; }
+
     public StorageService(IConfiguration cfg, IWebHostEnvironment env)
     {
         var r = cfg["Storage:Root"];
         if (string.IsNullOrWhiteSpace(r)) r = Path.Combine(env.ContentRootPath, "Storage");
         Root = Path.GetFullPath(r);
+        SavePdfs = bool.TryParse(cfg["Storage:SavePdfs"], out var keep) && keep;
         Directory.CreateDirectory(Root);
     }
 
@@ -20,6 +24,18 @@ public sealed class StorageService
         var bad = Path.GetInvalidFileNameChars();
         var t = new string((s ?? "").Select(c => bad.Contains(c) || c == '.' ? '_' : c).ToArray()).Trim();
         return t.Length == 0 ? "_" : t;
+    }
+
+    /// <summary>Reads the upload only to get its SHA-256 and size; nothing is written to disk.</summary>
+    public async Task<(string Sha256, long Size)> HashAsync(IFormFile file, CancellationToken ct)
+    {
+        long size = 0;
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        await using var src = file.OpenReadStream();
+        var buf = new byte[1 << 16];
+        int n;
+        while ((n = await src.ReadAsync(buf, ct)) > 0) { hash.AppendData(buf, 0, n); size += n; }
+        return (Convert.ToHexString(hash.GetHashAndReset()).ToLowerInvariant(), size);
     }
 
     /// <summary>Writes the upload to a temporary file and returns its SHA-256.</summary>

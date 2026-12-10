@@ -5,10 +5,11 @@ using Microsoft.Data.SqlClient;
 namespace ExtractIQ.Web.Api;
 
 /// <summary>
-/// Removes uploaded material: a whole batch, every batch, or one document.
-/// Used by the workspace Clear button and by re-uploads (an uploaded PDF replaces the stored copy of the same file).
-/// Pages, their register entries and the stored PDFs go; templates, drawing rules, fields and settings are kept.
-/// There is deliberately no clear button in the Register screen: the register is derived from the pages.
+/// Workspace clear and re-upload.
+/// Clear workspace: pages that are NOT in the register are deleted. Pages that are in the register (verified and saved) stay in the
+/// database with all their data and are only hidden from the workspace (Pages.WorkspaceClearedUtc), so the register is never touched.
+/// Re-upload: a PDF uploaded again in a later batch replaces the earlier copy, its pages and its register entries (<see cref="RemoveAsync"/>).
+/// Templates, drawing rules, fields and settings are always kept. There is deliberately no clear button in the Register screen.
 /// </summary>
 public static class WorkspaceApi
 {
@@ -16,6 +17,9 @@ public static class WorkspaceApi
     public sealed record ClearRequest(string? Batch);
 
     public sealed record Removed(int Pages, int Drawings, List<string> StoragePaths);
+
+    /// <summary>Removed = pages deleted; Kept = pages in the register, hidden from the workspace.</summary>
+    public sealed record Cleared(int Removed, int Kept, List<string> StoragePaths);
 
     public static void MapWorkspaceApi(this WebApplication app)
     {
@@ -25,17 +29,69 @@ public static class WorkspaceApi
         {
             var batch = string.IsNullOrWhiteSpace(req?.Batch) ? null : req!.Batch!.Trim();
 
-            Removed removed;
+            Cleared cleared;
             await using (var c = await db.OpenAsync(ct))
             await using (var tx = (SqlTransaction)await c.BeginTransactionAsync(ct))
             {
-                removed = await RemoveAsync(c, tx, batch, null, deleteBatches: true);
+                cleared = await ClearWorkspaceAsync(c, tx, batch);
                 await tx.CommitAsync(ct);
             }
 
-            var files = DeleteFiles(st, removed.StoragePaths, log);
-            return Results.Ok(new { scope = batch ?? "all", pages = removed.Pages, drawings = removed.Drawings, files });
+            var files = DeleteFiles(st, cleared.StoragePaths, log);
+            return Results.Ok(new { scope = batch ?? "all", removed = cleared.Removed, kept = cleared.Kept, files });
         });
+    }
+
+    /// <summary>
+    /// Clears the workspace (a batch, or every batch). Pages in the register are hidden, not deleted; all other pages,
+    /// the documents left without pages and the batches left without documents are deleted. Run inside the caller's transaction.
+    /// </summary>
+    public static async Task<Cleared> ClearWorkspaceAsync(SqlConnection c, SqlTransaction tx, string? batch)
+    {
+        var args = new { Batch = batch };
+
+        await c.ExecuteAsync(@"
+IF OBJECT_ID('tempdb..#ws') IS NOT NULL DROP TABLE #ws;
+SELECT p.PageId,
+       CASE WHEN EXISTS (SELECT 1 FROM xiq.DrawingIssues di WHERE di.PageId = p.PageId) THEN 1 ELSE 0 END AS InRegister
+INTO #ws
+FROM xiq.Pages p
+JOIN xiq.Documents d ON d.DocumentId = p.DocumentId
+JOIN xiq.Batches   b ON b.BatchId = d.BatchId
+WHERE p.WorkspaceClearedUtc IS NULL AND (@Batch IS NULL OR b.BatchKey = @Batch);", args, tx);
+
+        var kept = await c.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM #ws WHERE InRegister = 1;", null, tx);
+        var removed = await c.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM #ws WHERE InRegister = 0;", null, tx);
+
+        // in the register: keep the page and all its data, hide it from the workspace
+        await c.ExecuteAsync(@"
+UPDATE p SET WorkspaceClearedUtc = SYSUTCDATETIME()
+FROM xiq.Pages p JOIN #ws s ON s.PageId = p.PageId WHERE s.InRegister = 1;
+
+DELETE p
+FROM xiq.Pages p JOIN #ws s ON s.PageId = p.PageId WHERE s.InRegister = 0;", null, tx);
+
+        // documents of the scope that no longer have any page, and batches that no longer have any document
+        var paths = (await c.QueryAsync<string>(@"
+SELECT d.StoragePath
+FROM xiq.Documents d JOIN xiq.Batches b ON b.BatchId = d.BatchId
+WHERE (@Batch IS NULL OR b.BatchKey = @Batch) AND NOT EXISTS (SELECT 1 FROM xiq.Pages p WHERE p.DocumentId = d.DocumentId);", args, tx)).ToList();
+
+        await c.ExecuteAsync(@"
+DELETE d
+FROM xiq.Documents d JOIN xiq.Batches b ON b.BatchId = d.BatchId
+WHERE (@Batch IS NULL OR b.BatchKey = @Batch) AND NOT EXISTS (SELECT 1 FROM xiq.Pages p WHERE p.DocumentId = d.DocumentId);
+
+DELETE b
+FROM xiq.Batches b
+WHERE (@Batch IS NULL OR b.BatchKey = @Batch) AND NOT EXISTS (SELECT 1 FROM xiq.Documents d WHERE d.BatchId = b.BatchId);
+
+DROP TABLE #ws;", args, tx);
+
+        await c.ExecuteAsync("INSERT xiq.AuditLog (Action, Entity, EntityId, AfterJson) VALUES (N'ClearWorkspace', N'Batch', 0, @Scope);",
+            new { Scope = (batch ?? "ALL") + $": {removed} removed, {kept} kept in the register" }, tx);
+
+        return new Cleared(removed, kept, paths);
     }
 
     /// <summary>
@@ -113,7 +169,7 @@ WHERE {scope};", args, tx);
             await c.ExecuteAsync("INSERT xiq.AuditLog (Action, Entity, EntityId, AfterJson) VALUES (N'ReplaceDocument', N'Document', @Id, N'replaced by a new upload of the same file');",
                 new { Id = documentId.Value }, tx);
         else
-            await c.ExecuteAsync("INSERT xiq.AuditLog (Action, Entity, EntityId, AfterJson) VALUES (N'ClearWorkspace', N'Batch', 0, @Scope);",
+            await c.ExecuteAsync("INSERT xiq.AuditLog (Action, Entity, EntityId, AfterJson) VALUES (N'RemoveBatch', N'Batch', 0, @Scope);",
                 new { Scope = batch ?? "ALL" }, tx);
 
         return new Removed(pageCount, removedDrawings, paths);
@@ -125,7 +181,7 @@ WHERE {scope};", args, tx);
         var files = 0;
         var root = Path.GetFullPath(st.Root).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
         var folders = new HashSet<string>();
-        foreach (var rel in relativePaths)
+        foreach (var rel in relativePaths.Where(r => !string.IsNullOrWhiteSpace(r)))   // empty = the PDF was never stored
         {
             try
             {
