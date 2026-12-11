@@ -479,3 +479,13 @@ API.clearWorkspace = async () => {
     toast('Not cleared: ' + e.message);
   } finally { API.busy = false; }
 };
+
+/* the middle (preview) panel of the workspace can be collapsed, so the list and the data panel get its room */
+API.midOff = () => { try { return localStorage.getItem('xiq.midOff') === '1'; } catch (e) { return false; } };
+API.toggleMid = btn => {
+  const off = !API.midOff();
+  try { localStorage.setItem('xiq.midOff', off ? '1' : '0'); } catch (e) { }
+  const ws = $('#ws'); if (ws) ws.classList.toggle('nov', off);
+  if (btn) { btn.textContent = off ? 'Show middle panel' : 'Hide middle panel'; }
+  if (!off && typeof paintPreview === 'function') { try { paintPreview(); } catch (e) { } }
+};

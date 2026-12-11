@@ -81,6 +81,7 @@ rep("standalone · files stored in a local folder", "local server · files and d
 # workspace: Clear button at the top, next to Choose files / Choose folder (the register itself has no clear button)
 rep('<span class="btn sm" id="pickD">Choose folder</span></div></div>',
     '<span class="btn sm" id="pickD">Choose folder</span>'
+    '<button class="btn sm" id="wMid" title="Hide the middle (preview) panel to give the list and the data panel more room">Hide middle panel</button>'
     '<button class="btn sm" id="wClr" title="Remove everything loaded in the workspace (the batch shown, or all batches) so a new set can be uploaded" style="color:var(--red);border-color:var(--red)">Clear workspace</button></div></div>')
 # register export: the all-data workbook can take the pages and extra sheets from the Saved register, and reports progress
 rep("function exportDB() {\n  const R = regRows();", "function exportDB(RR, extra) {\n  const R = RR || regRows();")
@@ -88,6 +89,13 @@ rep("const sheets = [{ name: 'schema',", "const sheets = [...(extra || []), { na
 rep("    if (n % 20 === 19) await new Promise(r => setTimeout(r));\n  }\n  for (const t of S.templates) {", "    if (n % 20 === 19) { if (typeof XPROG === 'function') XPROG(n + 1, R.length); await new Promise(r => setTimeout(r)); }\n  }\n  for (const t of S.templates) {")
 
 rep("  if (id === 'wDlB') {", "  if (id === 'wClr') API.clearWorkspace();\n  if (id === 'wDlB') {")
+
+# collapsible middle panel: the list (left) and the data (right) get the room
+rep('.ws.big{grid-template-columns:440px minmax(0,1fr) 410px}',
+    '.ws.big{grid-template-columns:440px minmax(0,1fr) 410px}\n.ws.nov{grid-template-columns:minmax(320px,.8fr) minmax(460px,1.2fr)}.ws.nov .wv{display:none}.ws.nov .wd{grid-column:auto!important}.ws.nov .wl{height:auto!important}')
+rep('<div class="ws" id="ws">', "<div class=\"ws${API.midOff() ? ' nov' : ''}\" id=\"ws\">")
+rep("  if (id === 'wClr') API.clearWorkspace();", "  if (id === 'wClr') API.clearWorkspace();\n  if (id === 'wMid') API.toggleMid(t);")
+rep('id="wMid" title="Hide the middle (preview) panel to give the list and the data panel more room">Hide middle panel</button>', 'id="wMid" title="Hide the middle (preview) panel to give the list and the data panel more room">${API.midOff() ? \'Show middle panel\' : \'Hide middle panel\'}</button>')
 
 # batch ids must stay unique after a batch is cleared (they used to be counted from the number of batches)
 rep("'B-0' + (194 + S.batches.length)",

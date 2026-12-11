@@ -311,6 +311,7 @@ mark{background:rgba(214,179,110,.35);color:inherit;border-radius:4px;padding:0 
 .upst .bar{height:6px}.upst details{font-size:12.5px;color:var(--red)}.upst summary{cursor:pointer}
 .ws{display:grid;grid-template-columns:300px minmax(0,1fr) 410px;gap:14px;height:calc(100vh - 150px);min-height:560px;transition:grid-template-columns .25s}
 .ws.big{grid-template-columns:440px minmax(0,1fr) 410px}
+.ws.nov{grid-template-columns:minmax(320px,.8fr) minmax(460px,1.2fr)}.ws.nov .wv{display:none}.ws.nov .wd{grid-column:auto!important}.ws.nov .wl{height:auto!important}
 .wl,.wd{border-radius:var(--r);display:flex;flex-direction:column;min-height:0;overflow:hidden}
 .wh{padding:12px 12px 10px;display:grid;gap:8px;border-bottom:1px solid var(--line)}
 .wh input{height:38px;border:1px solid var(--gb);border-radius:999px;padding:0 14px;background:rgba(255,255,255,.8);font-size:13px;width:100%}
@@ -1446,9 +1447,9 @@ const flagsHTML_old = p => (p.flags || []).map(f => `<div class="flag ${f.sev ==
 
 V.upload = () => {
   return `<div class="wrap full"><div class="uhead2"><div class="uh-t"><h1>Workspace</h1><p>Upload, match and review in one place</p></div><div id="upst" class="uh-s"></div>
-  <div class="row uh-b"><span class="sample">Drop up to ${MAX_FILES} PDFs anywhere${PDF ? '' : ' · <b style="color:var(--red)">PDF reader did not load</b>'}</span><span class="btn pri sm" id="pickF">Choose files</span><span class="btn sm" id="pickD">Choose folder</span><button class="btn sm" id="wClr" title="Remove everything loaded in the workspace (the batch shown, or all batches) so a new set can be uploaded" style="color:var(--red);border-color:var(--red)">Clear workspace</button></div></div>
+  <div class="row uh-b"><span class="sample">Drop up to ${MAX_FILES} PDFs anywhere${PDF ? '' : ' · <b style="color:var(--red)">PDF reader did not load</b>'}</span><span class="btn pri sm" id="pickF">Choose files</span><span class="btn sm" id="pickD">Choose folder</span><button class="btn sm" id="wMid" title="Hide the middle (preview) panel to give the list and the data panel more room">${API.midOff() ? 'Show middle panel' : 'Hide middle panel'}</button><button class="btn sm" id="wClr" title="Remove everything loaded in the workspace (the batch shown, or all batches) so a new set can be uploaded" style="color:var(--red);border-color:var(--red)">Clear workspace</button></div></div>
   <input type="file" id="fi" accept=".pdf,application/pdf" multiple hidden><input type="file" id="fd" webkitdirectory multiple hidden>
-  <div class="ws" id="ws">
+  <div class="ws${API.midOff() ? ' nov' : ''}" id="ws">
    <aside class="wl" aria-label="Pages"><div class="wh">
     <select class="sel sm" id="wB" aria-label="Batch">${batchOpts()}</select>
     <div class="bprog" id="wP"></div>
@@ -2416,6 +2417,7 @@ view.addEventListener('click', e => {
   if (id === 'wAccAll') acceptAuto(batchPages().filter(qOk));
   if (id === 'wAccAll2') acceptAuto(S.pages.filter(p => p.batch === UP.bid));
   if (id === 'wClr') API.clearWorkspace();
+  if (id === 'wMid') API.toggleMid(t);
   if (id === 'wDlB') { const b = curBatch(); dlPages(batchPages(), `ExtractIQ_${b === 'all' ? 'all_batches' : b}_${stamp()}.jsonl`); }
   if (id === 'wBig') { WS.big = !WS.big; $('#ws').classList.toggle('big', WS.big); t.textContent = WS.big ? '−' : '+'; t.title = WS.big ? 'Smaller thumbnails' : 'Bigger thumbnails'; }
   if (id === 'cpx' || id === 'cpj') { const R = regRows(); const txt = id === 'cpx' ? [COLS.concat(['Revisions', 'Latest revision date', 'Revision history', 'Project', 'File', 'Page', 'Status']).join('\t'), ...R.map(p => COLS.map(c => val(p, c)).concat([p.revs ? p.revs.rows.length : 0, p.revs && p.revs.latest ? p.revs.latest.date : '', p.revs ? p.revs.value.join(' ; ') : '', p.projId ? pj(p.projId).num : '', p.file, p.pageNo, p.status]).join('\t'))].join('\n') : JSON.stringify(R.map(p => ({ file: p.file, page: p.pageNo, project: p.projId ? pj(p.projId).num : null, status: p.status, fields: Object.fromEntries(Object.entries(p.fields).map(([k, f]) => [k, f.v])), revisions: p.revs ? p.revs.rows.map(r => ({ rev: r.rev, description: r.desc, date: r.date, by: r.by, latest: r === p.revs.latest })) : [] })), null, 2); navigator.clipboard?.writeText(txt).then(() => toast(`${R.length} rows copied`), () => toast('The browser blocked copying')); }
@@ -2980,6 +2982,16 @@ API.clearWorkspace = async () => {
     API.show('err', 'Not cleared: ' + e.message);
     toast('Not cleared: ' + e.message);
   } finally { API.busy = false; }
+};
+
+/* the middle (preview) panel of the workspace can be collapsed, so the list and the data panel get its room */
+API.midOff = () => { try { return localStorage.getItem('xiq.midOff') === '1'; } catch (e) { return false; } };
+API.toggleMid = btn => {
+  const off = !API.midOff();
+  try { localStorage.setItem('xiq.midOff', off ? '1' : '0'); } catch (e) { }
+  const ws = $('#ws'); if (ws) ws.classList.toggle('nov', off);
+  if (btn) { btn.textContent = off ? 'Show middle panel' : 'Hide middle panel'; }
+  if (!off && typeof paintPreview === 'function') { try { paintPreview(); } catch (e) { } }
 };
 
 window.XIQ = { S, UP, WS, API, val, pageRecord, cells: id => cellsFor(pageById(id)) }; /* handle for the browser console */

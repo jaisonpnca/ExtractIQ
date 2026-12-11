@@ -20,7 +20,6 @@ public static class WorkspaceApi
 
     /// <summary>Removed = pages deleted; Kept = pages in the register, hidden from the workspace.</summary>
     public sealed record Cleared(int Removed, int Kept, List<string> StoragePaths);
-    private sealed record Counts(int Kept, int Removed);
 
     public static void MapWorkspaceApi(this WebApplication app)
     {
@@ -59,11 +58,8 @@ JOIN xiq.Batches   b ON b.BatchId = d.BatchId
 WHERE p.WorkspaceClearedUtc IS NULL AND (@Batch IS NULL OR b.BatchKey = @Batch)";
         const string inRegister = "EXISTS (SELECT 1 FROM xiq.DrawingIssues di WHERE di.PageId = p.PageId)";
 
-        var counts = await c.QuerySingleAsync<Counts>($@"
-SELECT ISNULL(SUM(CASE WHEN {inRegister} THEN 1 ELSE 0 END), 0) AS Kept,
-       ISNULL(SUM(CASE WHEN {inRegister} THEN 0 ELSE 1 END), 0) AS Removed
-{inScope};", args, tx);
-        var kept = counts.Kept; var removed = counts.Removed;
+        var kept = await c.ExecuteScalarAsync<int>($"SELECT COUNT(*) {inScope} AND {inRegister};", args, tx);
+        var removed = await c.ExecuteScalarAsync<int>($"SELECT COUNT(*) {inScope} AND NOT {inRegister};", args, tx);
 
         // in the register: keep the page and all its data, hide it from the workspace. Everything else is deleted.
         await c.ExecuteAsync($@"
