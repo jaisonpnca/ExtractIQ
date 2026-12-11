@@ -199,5 +199,6 @@ WHERE {scope};", args, tx);
             catch { /* an empty folder left behind does no harm */ }
         }
         return files;
+
     }
 }
