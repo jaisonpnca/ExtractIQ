@@ -61,8 +61,9 @@ public static class PagesApi
             return Results.Ok(results);
         });
 
-        // every page with its words, streamed so large workspaces do not sit in memory
-        api.MapGet("/", async (HttpContext http, Db db, CancellationToken ct) =>
+        // every page with its words, streamed so large workspaces do not sit in memory.
+        // ?register=true returns instead every page that is in the register (including pages hidden by Clear workspace), for the full-data export.
+        api.MapGet("/", async (HttpContext http, Db db, bool? register, CancellationToken ct) =>
         {
             await using var c = await db.OpenAsync(ct);
             await using var cmd = new SqlCommand($@"
@@ -74,7 +75,7 @@ SELECT p.PageKey, p.DocumentId, d.FileName, r.StateJson,
 FROM xiq.Pages p
 JOIN xiq.Documents d ON d.DocumentId = p.DocumentId
 LEFT JOIN xiq.PageRaw r ON r.PageId = p.PageId
-WHERE p.WorkspaceClearedUtc IS NULL
+WHERE {(register == true ? "EXISTS (SELECT 1 FROM xiq.DrawingIssues di WHERE di.PageId = p.PageId)" : "p.WorkspaceClearedUtc IS NULL")}
 ORDER BY p.PageId;", c) { CommandTimeout = 600 };
 
             http.Response.ContentType = "application/json; charset=utf-8";

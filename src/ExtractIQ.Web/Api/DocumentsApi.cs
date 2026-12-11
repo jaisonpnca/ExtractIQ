@@ -54,12 +54,16 @@ public static class DocumentsApi
                 var rel = tmp is not null ? st.Keep(tmp, batch, sha) : "";   // empty = the PDF is not stored
                 DateTime? lm = lastModified is > 0 ? DateTimeOffset.FromUnixTimeMilliseconds(lastModified.Value).UtcDateTime : null;
                 var id = await c.ExecuteScalarAsync<int>(@"
-IF NOT EXISTS (SELECT 1 FROM xiq.Batches WHERE BatchKey = @Batch)
+SET XACT_ABORT ON;
+BEGIN TRAN;
+-- uploads run in parallel: lock the key so two files of one batch cannot both try to create the batch
+IF NOT EXISTS (SELECT 1 FROM xiq.Batches WITH (UPDLOCK, HOLDLOCK) WHERE BatchKey = @Batch)
     INSERT xiq.Batches (BatchKey, Name, Status) VALUES (@Batch, @Batch, N'Reading');
 INSERT xiq.Documents (BatchId, FileName, RelativePath, StoragePath, Sha256, FileSizeBytes, LastModifiedUtc, PageCount)
 VALUES ((SELECT BatchId FROM xiq.Batches WHERE BatchKey = @Batch), @FileName, @Path, @Storage, @Sha, @Size, @Lm, 0);
 DECLARE @Id int = SCOPE_IDENTITY();
 INSERT xiq.AuditLog (Action, Entity, EntityId, AfterJson) VALUES (N'Upload', N'Document', @Id, @FileName);
+COMMIT;
 SELECT @Id;", new
                 {
                     Batch = batch,

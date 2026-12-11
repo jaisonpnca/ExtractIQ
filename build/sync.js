@@ -198,7 +198,8 @@ API.ensureRaw = async ps => {
   const _dlPages = dlPages;
   dlPages = async (ps, name) => { await API.ensureRaw(ps); _dlPages(ps, name); };
   const _exportDB = exportDB;
-  exportDB = async () => { await API.ensureRaw(S.pages); _exportDB(); };
+  exportDB = async (RR, extra) => { await API.ensureRaw(RR || S.pages); _exportDB(RR, extra); };
+  window.XPROG = (n, t) => { const e = document.getElementById('dbxs'); if (e) e.textContent = `Building tables… ${n} of ${t} pages`; };
   const _openPdfTab = openPdfTab;
   openPdfTab = p => {
     const f = p && fileRefs.get(p.docKey);
@@ -229,7 +230,7 @@ API.intelHTML = p => {
   const _p = paintReg;
   paintReg = () => API.on ? API.paintRegDb() : _p();
 }
-API.regDbHTML = tog => `<div class="wrap full"><div class="vh"><div><h1>Register</h1><p>Saved on the local server: one row per drawing with its latest revision. Each sheet of a multi-sheet PDF is its own drawing, saved with all its data and the path of the PDF (the PDF itself is not stored). Clearing the workspace does not touch this register. Every revision received is kept; open a drawing to see them all.</p></div><div class="row">${tog}<div class="seg xp"><span>Export</span><button id="rdbX">Excel</button><button id="rdbC">CSV</button></div><button class="btn sm" id="rdbR">Refresh</button></div></div>
+API.regDbHTML = tog => `<div class="wrap full"><div class="vh"><div><h1>Register</h1><p>Saved on the local server: one row per drawing with its latest revision. Each sheet of a multi-sheet PDF is its own drawing, saved with all its data and the path of the PDF (the PDF itself is not stored). Clearing the workspace does not touch this register. Every revision received is kept; open a drawing to see them all.</p></div><div class="row">${tog}<div class="seg xp"><span>Export</span><button id="rdbX">Excel</button><button id="rdbP">PDF</button><button id="rdbC">CSV</button><button id="rdbA" title="Register, PDF details, every word and its position, fields, revisions, templates: one workbook">All data</button></div><button class="btn sm" id="rdbR">Refresh</button></div></div>
   <div class="flt"><input id="rdq" placeholder="Filter by number, title, discipline, sheet type, level or batch" value="${esc(RG.q)}" aria-label="Filter">
     <select class="sel" id="rdw" aria-label="Received">${[['', 'Any time'], ['24h', 'Last 24 hours'], ['7d', 'Last 7 days']].map(([v, l]) => `<option value="${v}" ${RG.win === v ? 'selected' : ''}>Received: ${l}</option>`).join('')}</select>
     <select class="sel" id="rdbt" aria-label="Batch"><option value="">All batches</option></select>
@@ -273,7 +274,7 @@ API.paintRegDb = async () => {
     if (sel && sel.options.length !== bs.length + 1) { if (RG.bt && !bs.includes(RG.bt)) RG.bt = ''; sel.innerHTML = '<option value="">All batches</option>' + bs.map(b => `<option value="${esc(b)}" ${RG.bt === b ? 'selected' : ''}>${esc(b)}</option>`).join(''); } }
   const R = regDbRows(), n = regDbN(R);
   $('#rdh').innerHTML = `<tr>${RCOLS.slice(0, 3).map(c => `<th>${c[1]}</th>`).join('')}${Array.from({ length: n }, (_, i) => `<th class="rc">R${i + 1}</th>`).join('')}${rcols().slice(3).map(c => `<th class="${c[2] === 'n' ? 'n' : ''}">${c[1]}</th>`).join('')}</tr>`;
-  const td = (r, c) => `<td class="${c[2]}" ${c[0] === 'FileName' ? 'style="overflow-wrap:anywhere;min-width:200px"' : ''}>${esc(r[c[0]] ?? '')}</td>`;
+  const td = (r, c) => `<td class="${c[2]}" ${c[0] === 'FileName' || c[0] === 'PdfPath' ? 'style="overflow-wrap:anywhere;min-width:200px"' : ''}>${esc(r[c[0]] ?? '')}</td>`;
   $('#rdb').innerHTML = R.map(r => `<tr data-rdw="${r.DrawingId}" style="cursor:pointer">${RCOLS.slice(0, 3).map(c => td(r, c)).join('')}${(() => { const pp = pageById(r.LatestPageKey), o = pp ? oldestFirst(pp) : [], L = pp && pp.revs && pp.revs.latest; return Array.from({ length: n }, (_, i) => { const x = o[i], code = x ? x.rev : r['R' + (i + 1)]; return code ? `<td class="rc ${(x ? x === L : code === r.LatestRevision) ? 'lt' : ''}" title="${esc(x ? [x.desc, x.by].filter(Boolean).join(' · ') : '')}"><b>${esc(code)}</b><span>${esc(x ? x.date : '')}</span></td>` : '<td class="rc"></td>'; }).join(''); })()}${rcols().slice(3).map(c => td(r, c)).join('')}</tr>`).join('')
     || `<tr><td colspan="${rcols().length + n}" style="color:var(--mute);padding:20px">${RG.rows.length ? 'No drawings match.' : 'Nothing saved yet. Accept pages in the Workspace and they are saved here.'}</td></tr>`;
   const T = (RG.sum && RG.sum.totals) || {};
@@ -290,14 +291,67 @@ API.regHistory = async id => {
   $('#moB').innerHTML = `<div class="hist"><p class="sample">${esc(d.Title || '')}</p><div class="tw"><table><thead><tr><th>Rev</th><th>Rank</th><th>Stage</th><th>Title</th><th>Issue date</th><th>Saved</th><th>File</th><th></th><th></th></tr></thead><tbody>${H.map(h => `<tr><td class="mono"><b>${esc(h.Revision || '')}</b></td><td class="n">${h.RevRank ?? ''}</td><td>${esc(h.StageCode || '')}</td><td>${esc(h.Title || '')}</td><td class="nw">${h.IssueDate ? esc(String(h.IssueDate).slice(0, 10)) : ''}</td><td class="nw">${esc(fmt(h.ReceivedAtUtc))}</td><td style="overflow-wrap:anywhere">${esc(h.FileName || '')}</td><td>${h.IsLatest ? '<span class="pill p-ok">Latest</span>' : ''}${h.IsConflict ? '<span class="pill p-err">Same revision, different file</span>' : ''}</td><td>${pageById(h.PageKey) ? `<button class="btn sm" data-rhopen="${h.PageKey}">Open</button>` : ''}</td></tr>`).join('')}</tbody></table></div></div>`;
   mo.classList.add('show');
 };
-API.exportRegDb = kind => {
+/* the table of the Saved register as shown (also the first sheet of the all-data workbook) */
+API.regTable = R => {
+  const n = regDbN(R), fc = RG.fcols || [];
+  const head = ['Drawing Number', 'Title', 'Latest revision', 'Stage', 'Discipline', 'Sheet type', 'Levels', 'Revisions received', ...Array.from({ length: n }, (_, i) => 'R' + (i + 1)), 'Issue date', 'File', 'PDF path', 'Sheet', 'Received', 'Batch', ...fc.map(c => c[1])];
+  const rows = R.map(r => [r.DrawingNumber, r.Title, r.LatestRevision, r.LatestStage, r.Discipline || r.DisciplineCode, r.SheetTypeCode, r.Levels, r.IssueCount, ...Array.from({ length: n }, (_, i) => r['R' + (i + 1)] || ''), r.IssueDate ? String(r.IssueDate).slice(0, 10) : '', r.FileName, r.PdfPath, r.Sheet, r.Received, r.BatchKey, ...fc.map(c => r[c[0]])].map(v => v ?? ''));
+  const widths = [26, 44, 10, 10, 16, 12, 20, 10, ...Array(n).fill(7), 12, 46, 40, 7, 20, 12, ...fc.map(() => 18)];
+  return { n, head, rows, widths };
+};
+/* a small box with a bar, so a long export shows what it is doing */
+API.xprog = title => {
+  const box = document.createElement('div'); box.className = 'mo show';
+  box.innerHTML = `<div class="panel" style="width:min(440px,100%);display:grid;gap:12px"><h3 style="margin:0">${esc(title)}</h3><div style="height:8px;border-radius:6px;background:rgba(0,0,0,.08);overflow:hidden"><i id="xpb" style="display:block;height:100%;width:3%;background:var(--g,#2f7d4f);transition:width .25s"></i></div><p class="sample" id="xpt" style="margin:0">Starting…</p><div class="row" id="xpa" style="display:none"><button class="btn pri" id="xpc">Close</button></div></div>`;
+  document.body.appendChild(box);
+  const nap = ms => new Promise(r => setTimeout(r, ms));
+  return {
+    async set(t, f) { const b = box.querySelector('#xpb'), x = box.querySelector('#xpt'); if (x) x.textContent = t; if (b && f != null) b.style.width = Math.round(f * 100) + '%'; await nap(60); },
+    async done(t) { const b = box.querySelector('#xpb'), x = box.querySelector('#xpt'); if (b) b.style.width = '100%'; if (x) x.textContent = t; await nap(1400); box.remove(); },
+    fail(t) { const x = box.querySelector('#xpt'); if (x) { x.textContent = t; x.style.color = 'var(--red)'; } const a = box.querySelector('#xpa'); if (a) a.style.display = ''; box.querySelector('#xpc').onclick = () => box.remove(); },
+    close() { box.remove(); }
+  };
+};
+API.exportRegDb = async kind => {
+  if (kind === 'all') return API.exportRegAll();
   const R = regDbRows(); if (!R.length) { toast('Nothing to export'); return; }
-  const n = regDbN(R), head = ['Drawing Number', 'Title', 'Latest revision', 'Stage', 'Discipline', 'Sheet type', 'Levels', 'Revisions received', ...Array.from({ length: n }, (_, i) => 'R' + (i + 1)), 'Issue date', 'File', 'PDF path', 'Sheet', 'Received', 'Batch', ...(RG.fcols || []).map(c => c[1])];
-  const rows = R.map(r => [r.DrawingNumber, r.Title, r.LatestRevision, r.LatestStage, r.Discipline || r.DisciplineCode, r.SheetTypeCode, r.Levels, r.IssueCount, ...Array.from({ length: n }, (_, i) => r['R' + (i + 1)] || ''), r.IssueDate ? String(r.IssueDate).slice(0, 10) : '', r.FileName, r.PdfPath, r.Sheet, r.Received, r.BatchKey, ...(RG.fcols || []).map(c => r[c[0]])].map(v => v ?? ''));
-  const base = `ExtractIQ_saved_register_${stamp()}`;
-  if (kind === 'csv') { download(base + '.csv', X.csv(head, rows), 'text/csv;charset=utf-8'); toast(`${R.length} drawings exported to CSV`); return; }
-  const blob = X.xlsx([{ name: 'Register', head, rows, widths: [26, 44, 10, 10, 16, 12, 20, 10, ...Array(n).fill(7), 12, 46, 40, 7, 20, 12, ...(RG.fcols || []).map(() => 18)] }]);
-  download(base + '.xlsx', [blob], blob.type); toast(`${R.length} drawings exported to Excel`);
+  const label = { xlsx: 'Excel', csv: 'CSV', pdf: 'PDF' }[kind], pr = API.xprog(`Exporting ${R.length} drawings to ${label}`);
+  try {
+    await pr.set('Collecting the register rows…', .15);
+    const T = API.regTable(R), base = `ExtractIQ_saved_register_${stamp()}`;
+    let blob, name, type;
+    if (kind === 'csv') { await pr.set('Writing the CSV file…', .6); name = base + '.csv'; type = 'text/csv;charset=utf-8'; blob = X.csv(T.head, T.rows); }
+    else if (kind === 'pdf') {
+      await pr.set('Laying out the PDF pages…', .6);
+      const head = ['Drawing Number', 'Title', 'Rev', 'Stage', 'Discipline', 'Sheet type', 'Levels', 'Revs', ...Array.from({ length: T.n }, (_, i) => 'R' + (i + 1)), 'File', 'PDF path', 'Sheet', 'Received', 'Batch'];
+      const rows = R.map(r => [r.DrawingNumber, r.Title, r.LatestRevision, r.LatestStage, r.Discipline || r.DisciplineCode, r.SheetTypeCode, r.Levels, r.IssueCount, ...Array.from({ length: T.n }, (_, i) => r['R' + (i + 1)] || ''), r.FileName, r.PdfPath, r.Sheet, r.Received, r.BatchKey].map(v => v ?? ''));
+      const w = [2.3, 3.4, .6, .7, 1.1, .8, 1.2, .5, ...Array(T.n).fill(.55), 2.2, 2.6, .5, 1.4, .8];
+      name = base + '.pdf'; type = 'application/pdf';
+      blob = X.pdf('Saved drawing register', `${S.ws} · ${R.length} drawings · exported ${new Date().toLocaleString()}`, head, rows, w);
+    } else { await pr.set('Writing the Excel workbook…', .6); const x = X.xlsx([{ name: 'Register', head: T.head, rows: T.rows, widths: T.widths }]); name = base + '.xlsx'; type = x.type; blob = x; }
+    await pr.set('Downloading ' + name + '…', .9);
+    download(name, kind === 'csv' ? blob : [blob], type);
+    await pr.done(`Downloaded ${name} · ${R.length} drawings`);
+    toast(`${R.length} drawings exported to ${label}`);
+  } catch (e) { pr.fail('Could not export: ' + (e && e.message || e)); }
+};
+/* everything saved for the pages in the register: the register table, documents with the PDF details, pages, fields, revisions,
+   full text, every word and text line with its position, fonts, annotations, vector lines and the templates. One workbook. */
+API.exportRegAll = async () => {
+  if (!API.on) { toast('Not connected to the local server'); return; }
+  const pr = API.xprog('Exporting all register data');
+  try {
+    await pr.set('Loading the register pages and their text positions from the server…', .1);
+    const list = await API.req('GET', '/pages?register=true');
+    if (!list.length) { pr.close(); toast('Nothing saved in the register yet'); return; }
+    const R = [];
+    for (const x of list) { const pg = pageById(x.id) || API.hydrate(x); if (pg) R.push(pg); }
+    await pr.set(`Loading the PDF details of ${R.length} pages…`, .4);
+    await API.ensureRaw(R);
+    const rows = regDbRows(), T = API.regTable(rows.length ? rows : (RG.rows || []));
+    pr.close();
+    exportDB(R, [{ name: 'register', head: T.head, rows: T.rows, widths: T.widths }]);
+  } catch (e) { pr.fail('Could not load the register data: ' + (e && e.message || e)); }
 };
 
 /* ---------- Settings > Drawing rules ---------- */
@@ -356,7 +410,7 @@ API.refreshIntel = async () => {
 
 /* ---------- events for the new parts ---------- */
 view.addEventListener('click', e => {
-  const t = e.target.closest('[data-regsrc],[data-rdw],[data-rutab],[data-ruadd],[data-rudel],#rdbX,#rdbC,#rdbR,#ruSave,#ruReload'); if (!t) return;
+  const t = e.target.closest('[data-regsrc],[data-rdw],[data-rutab],[data-ruadd],[data-rudel],#rdbX,#rdbP,#rdbA,#rdbC,#rdbR,#ruSave,#ruReload'); if (!t) return;
   const d = t.dataset;
   if (d.regsrc) { RG.src = d.regsrc; if (d.regsrc === 'db') RG.rows = null; render(); return; }
   if (d.rdw) { API.regHistory(+d.rdw); return; }
@@ -365,6 +419,8 @@ view.addEventListener('click', e => {
   if (d.rudel != null) { RU.data[RU.tab].splice(+d.rudel, 1); API.paintRules(); return; }
   if (t.id === 'rdbX') API.exportRegDb('xlsx');
   if (t.id === 'rdbC') API.exportRegDb('csv');
+  if (t.id === 'rdbP') API.exportRegDb('pdf');
+  if (t.id === 'rdbA') API.exportRegDb('all');
   if (t.id === 'rdbR') { RG.rows = null; API.paintRegDb(); }
   if (t.id === 'ruSave') API.saveRules();
   if (t.id === 'ruReload') { RU.data = null; API.paintRules(); }

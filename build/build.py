@@ -82,6 +82,11 @@ rep("standalone · files stored in a local folder", "local server · files and d
 rep('<span class="btn sm" id="pickD">Choose folder</span></div></div>',
     '<span class="btn sm" id="pickD">Choose folder</span>'
     '<button class="btn sm" id="wClr" title="Remove everything loaded in the workspace (the batch shown, or all batches) so a new set can be uploaded" style="color:var(--red);border-color:var(--red)">Clear workspace</button></div></div>')
+# register export: the all-data workbook can take the pages and extra sheets from the Saved register, and reports progress
+rep("function exportDB() {\n  const R = regRows();", "function exportDB(RR, extra) {\n  const R = RR || regRows();")
+rep("const sheets = [{ name: 'schema',", "const sheets = [...(extra || []), { name: 'schema',")
+rep("    if (n % 20 === 19) await new Promise(r => setTimeout(r));\n  }\n  for (const t of S.templates) {", "    if (n % 20 === 19) { if (typeof XPROG === 'function') XPROG(n + 1, R.length); await new Promise(r => setTimeout(r)); }\n  }\n  for (const t of S.templates) {")
+
 rep("  if (id === 'wDlB') {", "  if (id === 'wClr') API.clearWorkspace();\n  if (id === 'wDlB') {")
 
 # batch ids must stay unique after a batch is cleared (they used to be counted from the number of batches)

@@ -20,6 +20,7 @@ public static class WorkspaceApi
 
     /// <summary>Removed = pages deleted; Kept = pages in the register, hidden from the workspace.</summary>
     public sealed record Cleared(int Removed, int Kept, List<string> StoragePaths);
+    private sealed record Counts(int Kept, int Removed);
 
     public static void MapWorkspaceApi(this WebApplication app)
     {
@@ -50,26 +51,27 @@ public static class WorkspaceApi
     {
         var args = new { Batch = batch };
 
-        await c.ExecuteAsync(@"
-IF OBJECT_ID('tempdb..#ws') IS NOT NULL DROP TABLE #ws;
-SELECT p.PageId,
-       CASE WHEN EXISTS (SELECT 1 FROM xiq.DrawingIssues di WHERE di.PageId = p.PageId) THEN 1 ELSE 0 END AS InRegister
-INTO #ws
+        // pages shown in the workspace within the scope. (No temp table: Dapper runs each call through sp_executesql, which drops it after every call.)
+        const string inScope = @"
 FROM xiq.Pages p
 JOIN xiq.Documents d ON d.DocumentId = p.DocumentId
 JOIN xiq.Batches   b ON b.BatchId = d.BatchId
-WHERE p.WorkspaceClearedUtc IS NULL AND (@Batch IS NULL OR b.BatchKey = @Batch);", args, tx);
+WHERE p.WorkspaceClearedUtc IS NULL AND (@Batch IS NULL OR b.BatchKey = @Batch)";
+        const string inRegister = "EXISTS (SELECT 1 FROM xiq.DrawingIssues di WHERE di.PageId = p.PageId)";
 
-        var kept = await c.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM #ws WHERE InRegister = 1;", null, tx);
-        var removed = await c.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM #ws WHERE InRegister = 0;", null, tx);
+        var counts = await c.QuerySingleAsync<Counts>($@"
+SELECT ISNULL(SUM(CASE WHEN {inRegister} THEN 1 ELSE 0 END), 0) AS Kept,
+       ISNULL(SUM(CASE WHEN {inRegister} THEN 0 ELSE 1 END), 0) AS Removed
+{inScope};", args, tx);
+        var kept = counts.Kept; var removed = counts.Removed;
 
-        // in the register: keep the page and all its data, hide it from the workspace
-        await c.ExecuteAsync(@"
+        // in the register: keep the page and all its data, hide it from the workspace. Everything else is deleted.
+        await c.ExecuteAsync($@"
 UPDATE p SET WorkspaceClearedUtc = SYSUTCDATETIME()
-FROM xiq.Pages p JOIN #ws s ON s.PageId = p.PageId WHERE s.InRegister = 1;
+{inScope} AND {inRegister};
 
 DELETE p
-FROM xiq.Pages p JOIN #ws s ON s.PageId = p.PageId WHERE s.InRegister = 0;", null, tx);
+{inScope} AND NOT {inRegister};", args, tx);
 
         // documents of the scope that no longer have any page, and batches that no longer have any document
         var paths = (await c.QueryAsync<string>(@"
@@ -84,9 +86,7 @@ WHERE (@Batch IS NULL OR b.BatchKey = @Batch) AND NOT EXISTS (SELECT 1 FROM xiq.
 
 DELETE b
 FROM xiq.Batches b
-WHERE (@Batch IS NULL OR b.BatchKey = @Batch) AND NOT EXISTS (SELECT 1 FROM xiq.Documents d WHERE d.BatchId = b.BatchId);
-
-DROP TABLE #ws;", args, tx);
+WHERE (@Batch IS NULL OR b.BatchKey = @Batch) AND NOT EXISTS (SELECT 1 FROM xiq.Documents d WHERE d.BatchId = b.BatchId);", args, tx);
 
         await c.ExecuteAsync("INSERT xiq.AuditLog (Action, Entity, EntityId, AfterJson) VALUES (N'ClearWorkspace', N'Batch', 0, @Scope);",
             new { Scope = (batch ?? "ALL") + $": {removed} removed, {kept} kept in the register" }, tx);
