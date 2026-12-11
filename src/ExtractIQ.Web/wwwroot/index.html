@@ -531,7 +531,7 @@ body.still .blob{animation-play-state:paused}
 <div class="sn-proj"><span class="sn-cap lbl">Project</span><select class="sel" id="proj" aria-label="Project"></select><button class="sn-pi" id="snP" aria-label="Choose project" title="Choose project"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 7h6l2 2h10v10H3z"/></svg></button></div>
 <nav class="sn-nav" id="rail"></nav>
 <div class="sn-bot"><a class="nav" href="#settings" data-v="settings" id="setBtn" title="Settings"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg><span class="lbl">Settings</span></a>
-<div class="srv off" id="srv"><i></i><span class="lbl">Connecting…</span></div><div class="me" title="Jaison Pallivilayil Raju"><span class="av">JR</span><span class="lbl"><b>Jaison Pallivilayil Raju</b><small>Design Technology</small></span></div></div>
+<div class="srv off" id="srv"><i></i><span class="lbl">Connecting…</span></div><div class="me" title="Jaison Pallivilayil Raju"><span class="av">JR</span><span class="lbl"><b>Jaison Pallivilayil Raju</b><small>Developer · Owner</small></span></div></div>
 </aside>
 <main class="view" id="view"><p class="sample">Loading…</p></main>
 </div>
@@ -993,7 +993,7 @@ const SEED = { s: 11 }; const rnd = () => (SEED.s = SEED.s * 16807 % 2147483647)
 
 /* ---------- workspace data ---------- */
 const S = {
-  ws: 'PNCA Design Technology',
+  ws: 'ExtractIQ',
   projects: [{ id: 1, num: '24026', name: 'Sobha Central' }, { id: 2, num: '20005', name: 'Sobha Waves' }, { id: 3, num: '21023', name: 'Sobha Waves Grande' }, { id: 4, num: '19015', name: 'S Tower' }, { id: 5, num: '13006', name: 'Hartland International school' }],
   cdeMore: [{ num: '15010', name: 'Hartland Greens (Phase 1 2 and 3)' }, { num: '18010', name: 'Creek Vistas' }, { num: '19002', name: 'One Park Avenue (OPA)' }, { num: '19015', name: 'S Tower Revit Models' }, { num: '22014', name: 'Hartland Villas' }],
   fieldDefs: [
@@ -2110,7 +2110,7 @@ const X = (() => {
     const objs = [], add = s => (objs.push(s), objs.length);
     const f1 = add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>'), f2 = add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>');
     const pagesId = objs.length + 1; objs.push(null);
-    const kids = pages.map((o, i) => { o.push(`BT /F1 7 Tf 0.45 0.45 0.47 rg ${(PW - M - 60).toFixed(2)} ${(M - 8).toFixed(2)} Td (${pe(`Page ${i + 1} of ${pages.length}`)}) Tj ET`); const body = o.join('\n'); const cid = add(`<< /Length ${body.length} >>\nstream\n${body}\nendstream`); return add(`<< /Type /Page /Parent ${pagesId} 0 R /MediaBox [0 0 ${PW} ${PH}] /Resources << /Font << /F1 ${f1} 0 R /F2 ${f2} 0 R >> >> /Contents ${cid} 0 R >>`); });
+    const kids = pages.map((o, i) => { o.push(`BT /F1 7 Tf 0.45 0.45 0.47 rg ${(PW - M - 150).toFixed(2)} ${(M - 8).toFixed(2)} Td (${pe(`ExtractIQ · Page ${i + 1} of ${pages.length}`)}) Tj ET`); const body = o.join('\n'); const cid = add(`<< /Length ${body.length} >>\nstream\n${body}\nendstream`); return add(`<< /Type /Page /Parent ${pagesId} 0 R /MediaBox [0 0 ${PW} ${PH}] /Resources << /Font << /F1 ${f1} 0 R /F2 ${f2} 0 R >> >> /Contents ${cid} 0 R >>`); });
     objs[pagesId - 1] = `<< /Type /Pages /Kids [${kids.map(k => k + ' 0 R').join(' ')}] /Count ${kids.length} >>`;
     const cat = add(`<< /Type /Catalog /Pages ${pagesId} 0 R >>`), info = add(`<< /Title (${pe(title)}) /Producer (ExtractIQ) >>`);
     /* latin-1 bytes so byte offsets are exact */
@@ -2311,7 +2311,7 @@ V.templates = () => `<div class="wrap"><div class="vh"><div><h1>Templates</h1><p
   <p class="sample" style="margin:-12px 0 18px">Export saves a folder per template: <b>template.json</b> (boxes, anchors, matching rules, field settings) and a <b>source</b> folder with the PDF it was drawn on. Import the folder, its .zip, a single .json or a configuration from the old tool. A template with the same name and sheet size is updated to a new version.</p>
   <div class="tc">${S.templates.map(t => { const n = S.pages.filter(p => p.tplId === t.id).length; return `<div class="tcard">${miniSVG(t)}<div class="b"><h3>${esc(t.name)}</h3><span class="sample">v${t.ver} · ${ENG.isoSize(t.wMm, t.hMm)} ${t.wMm}×${t.hMm} mm · ${t.fields.length} fields · ${n} pages matched</span><span class="sample">${esc(t.fields.map(f => f.name).join(' · '))}</span><span class="sample src ${srcFile(t) ? 'ok' : ''}">${srcFile(t) ? 'Source PDF: ' + esc(t.source.file) + (t.source.pageNo > 1 ? ' · page ' + t.source.pageNo : '') : t.source ? 'Source PDF: ' + esc(t.source.file) + ' (not loaded, import its folder to include it)' : 'No source PDF: open it on a sheet and save to attach one'}</span><div class="row" style="margin-top:6px"><button class="btn sm" data-edit="${t.id}">Edit</button><button class="btn sm" data-dup="${t.id}">Duplicate</button><button class="btn sm" data-exp="${t.id}">Export</button><button class="btn sm" data-act="${t.id}">${t.active ? 'Disable' : 'Enable'}</button></div></div></div>`; }).join('')}<button class="tcard new" id="newT2"><span><b>+</b>New template from a page</span></button></div></div>`;
 let ST = 'fields';
-V.settings = () => `<div class="wrap"><div class="vh"><div><h1>Settings</h1><p>${esc(S.ws)} · local server · files and data stay on this server</p></div></div>
+V.settings = () => `<div class="wrap"><div class="vh"><div><h1>Settings</h1><p>${esc(S.ws)} · local server · files and data stay on this server · developed and owned by Jaison Pallivilayil Raju</p></div></div>
   <div class="tabs">${[['fields', 'Fields'], ['rules', 'Drawing rules'], ['revs', 'Revision table'], ['synonyms', 'Search synonyms'], ['projects', 'Projects'], ['ai', 'AI'], ['truth', 'Correct values']].map(([k, l]) => `<a href="#settings" data-tab="${k}" class="${ST === k ? 'on' : ''}">${l}</a>`).join('')}</div>
   ${ST === 'fields' ? `<p class="sub">Fields are shared by all templates. <b>Labels</b> are the words printed next to a value on the sheet. Type a label and press Enter to add it, × removes it. Labels are tried in order, ignore capitals, and are saved straight away.</p><div class="panel" style="padding:6px 10px"><div class="tw set"><table class="fdt"><thead><tr><th>Field</th><th>Lines</th><th>Type</th><th>Pattern check</th><th style="min-width:340px">Labels on the sheet</th><th>Required</th><th>Project no.</th><th></th></tr></thead><tbody>${S.fieldDefs.map((f, i) => `<tr><td><b>${esc(f.name)}</b></td><td><select data-fm="${i}">${['Join', 'Lines', 'List', 'Table'].map(m => `<option ${f.mode === m ? 'selected' : ''}>${m}</option>`).join('')}</select></td><td>${esc(f.type)}</td><td><input data-fp="${i}" value="${esc(f.pattern || '')}" class="mono" placeholder="optional regular expression"></td><td>${labelChips(i)}</td><td><input type="checkbox" data-freq="${i}" ${f.req ? 'checked' : ''} aria-label="${esc(f.name)} required"></td><td><input type="checkbox" data-fproj="${i}" ${f.proj ? 'checked' : ''} aria-label="${esc(f.name)} gives the project number"></td><td><button class="ic" data-frm="${i}" aria-label="Remove field ${esc(f.name)}" title="Remove this field">✕</button></td></tr>`).join('')}
     <tr class="fadd"><td><input id="nfName" placeholder="New field, e.g. Sheet Size"></td><td><select id="nfMode">${['Join', 'Lines', 'List'].map(m => `<option>${m}</option>`).join('')}</select></td><td><select id="nfType">${['Text', 'Code', 'Date', 'Number'].map(m => `<option>${m}</option>`).join('')}</select></td><td><input id="nfPat" class="mono" placeholder="optional"></td><td><input id="nfSyn" placeholder="Labels, separated by | e.g. SHEET|SHEET SIZE"></td><td><input type="checkbox" id="nfReq"></td><td></td><td><button class="btn sm pri" id="nfAdd">Add field</button></td></tr></tbody></table></div></div>`
@@ -2573,7 +2573,7 @@ API.boot = async () => {
   try {
     const cfg = await API.req('GET', '/config');
     API.on = true;
-    if (cfg.workspace) S.ws = cfg.workspace;
+    S.ws = 'ExtractIQ';   /* the brand name, whatever the database setting says */
     S.fieldDefs.splice(0, S.fieldDefs.length, ...cfg.fieldDefs);
     S.templates.splice(0, S.templates.length, ...cfg.templates);
     Object.assign(S.revCfg, cfg.revCfg);
@@ -2803,6 +2803,8 @@ API.regTable = R => {
   const widths = [26, 44, 10, 10, 16, 12, 20, 10, ...Array(n).fill(7), 12, 46, 40, 7, 20, 12, ...fc.map(() => 18)];
   return { n, head, rows, widths };
 };
+/* every Excel export carries an About sheet, so the file says where it came from */
+API.aboutSheet = (what, count) => ({ name: 'About', head: ['ExtractIQ', ''], widths: [22, 60], rows: [['Exported from', 'ExtractIQ'], ['Export', what], ['Records', count], ['Exported on', new Date().toLocaleString()], ['Developed by', 'Jaison Pallivilayil Raju'], ['Owner', 'Jaison Pallivilayil Raju']] });
 /* a small box with a bar, so a long export shows what it is doing */
 API.xprog = title => {
   const box = document.createElement('div'); box.className = 'mo show';
@@ -2831,8 +2833,8 @@ API.exportRegDb = async kind => {
       const rows = R.map(r => [r.DrawingNumber, r.Title, r.LatestRevision, r.LatestStage, r.Discipline || r.DisciplineCode, r.SheetTypeCode, r.Levels, r.IssueCount, ...Array.from({ length: T.n }, (_, i) => r['R' + (i + 1)] || ''), r.FileName, r.PdfPath, r.Sheet, r.Received, r.BatchKey].map(v => v ?? ''));
       const w = [2.3, 3.4, .6, .7, 1.1, .8, 1.2, .5, ...Array(T.n).fill(.55), 2.2, 2.6, .5, 1.4, .8];
       name = base + '.pdf'; type = 'application/pdf';
-      blob = X.pdf('Saved drawing register', `${S.ws} · ${R.length} drawings · exported ${new Date().toLocaleString()}`, head, rows, w);
-    } else { await pr.set('Writing the Excel workbook…', .6); const x = X.xlsx([{ name: 'Register', head: T.head, rows: T.rows, widths: T.widths }]); name = base + '.xlsx'; type = x.type; blob = x; }
+      blob = X.pdf('ExtractIQ · Saved drawing register', `${R.length} drawings · exported ${new Date().toLocaleString()}`, head, rows, w);
+    } else { await pr.set('Writing the Excel workbook…', .6); const x = X.xlsx([{ name: 'Register', head: T.head, rows: T.rows, widths: T.widths }, API.aboutSheet('Saved register', R.length + ' drawings')]); name = base + '.xlsx'; type = x.type; blob = x; }
     await pr.set('Downloading ' + name + '…', .9);
     download(name, kind === 'csv' ? blob : [blob], type);
     await pr.done(`Downloaded ${name} · ${R.length} drawings`);
@@ -2854,7 +2856,7 @@ API.exportRegAll = async () => {
     await API.ensureRaw(R);
     const rows = regDbRows(), T = API.regTable(rows.length ? rows : (RG.rows || []));
     pr.close();
-    exportDB(R, [{ name: 'register', head: T.head, rows: T.rows, widths: T.widths }]);
+    exportDB(R, [API.aboutSheet('All register data', R.length + ' pages'), { name: 'register', head: T.head, rows: T.rows, widths: T.widths }]);
   } catch (e) { pr.fail('Could not load the register data: ' + (e && e.message || e)); }
 };
 

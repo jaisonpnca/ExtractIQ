@@ -85,7 +85,7 @@ ORDER BY b.BatchId"))
 
             return Results.Ok(new
             {
-                workspace = Set("Workspace.Name", "ExtractIQ"),
+                workspace = "ExtractIQ",
                 fieldDefs,
                 templates,
                 revCfg,

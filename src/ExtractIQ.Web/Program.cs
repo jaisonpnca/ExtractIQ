@@ -48,7 +48,15 @@ var app = builder.Build();
 
 app.UseResponseCompression();
 app.UseDefaultFiles();
-app.UseStaticFiles();
+app.UseStaticFiles(new StaticFileOptions
+{
+    // the page is rebuilt often: always check for a newer copy instead of showing a cached one
+    OnPrepareResponse = ctx =>
+    {
+        if (ctx.File.Name.EndsWith(".html", StringComparison.OrdinalIgnoreCase))
+            ctx.Context.Response.Headers.CacheControl = "no-cache";
+    }
+});
 
 app.MapConfigApi();
 app.MapDocumentsApi();

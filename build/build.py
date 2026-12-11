@@ -76,7 +76,7 @@ ai_end = s.index("`\n  : `<p class=\"sub\">Upload a CSV of correct values", ai_s
 s = s[:ai_start] + ('<div class="panel" style="max-width:620px"><h3 style="margin:0 0 6px">AI comes in phase 2</h3>'
                     '<p class="sample" style="margin:0">The connection to an AI model (local or company-approved) will be added next. '
                     'Until then everything runs on rules, and nothing leaves this server.</p></div>') + s[ai_end:]
-rep("standalone · files stored in a local folder", "local server · files and data stay on this server")
+rep("standalone · files stored in a local folder", "local server · files and data stay on this server · developed and owned by Jaison Pallivilayil Raju")
 
 # workspace: Clear button at the top, next to Choose files / Choose folder (the register itself has no clear button)
 rep('<span class="btn sm" id="pickD">Choose folder</span></div></div>',
@@ -96,6 +96,11 @@ rep('.ws.big{grid-template-columns:440px minmax(0,1fr) 410px}',
 rep('<div class="ws" id="ws">', "<div class=\"ws${API.midOff() ? ' nov' : ''}\" id=\"ws\">")
 rep("  if (id === 'wClr') API.clearWorkspace();", "  if (id === 'wClr') API.clearWorkspace();\n  if (id === 'wMid') API.toggleMid(t);")
 rep('id="wMid" title="Hide the middle (preview) panel to give the list and the data panel more room">Hide middle panel</button>', 'id="wMid" title="Hide the middle (preview) panel to give the list and the data panel more room">${API.midOff() ? \'Show middle panel\' : \'Hide middle panel\'}</button>')
+
+# brand: ExtractIQ everywhere (not the PNCA team name); the developer and owner is credited in the app
+rep("  ws: 'PNCA Design Technology',", "  ws: 'ExtractIQ',")
+rep('<small>Design Technology</small>', '<small>Developer · Owner</small>')
+rep("(PW - M - 60).toFixed(2)} ${(M - 8).toFixed(2)} Td (${pe(`Page ${i + 1} of ${pages.length}`)})", "(PW - M - 150).toFixed(2)} ${(M - 8).toFixed(2)} Td (${pe(`ExtractIQ · Page ${i + 1} of ${pages.length}`)})")
 
 # batch ids must stay unique after a batch is cleared (they used to be counted from the number of batches)
 rep("'B-0' + (194 + S.batches.length)",

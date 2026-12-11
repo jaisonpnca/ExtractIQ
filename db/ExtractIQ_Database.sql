@@ -404,7 +404,7 @@ INSERT xiq.Settings ([Key], Value, Note) VALUES
  (N'Scale.Standard',        N'1|2|5|10|20|25|50|75|100|125|150|200|250|300|400|500|750|1000|1250|1500|2000|2500|5000', N'accepted 1:n values'),
  (N'Check.DrawingNumberPattern', N'off', N'pattern check switched off for now'),
  (N'Check.FileName',        N'off',  N'file name check switched off for now'),
- (N'Workspace.Name',        N'PNCA Design Technology', NULL);
+ (N'Workspace.Name',        N'ExtractIQ', NULL);
 
 SET IDENTITY_INSERT xiq.FieldDefs ON;
 INSERT xiq.FieldDefs (FieldDefId, Name, DataType, LineMode, Pattern, Synonyms, IsRequired, IsProjectNoSource, IsSystem, MaxLines, SortOrder) VALUES

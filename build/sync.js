@@ -69,7 +69,7 @@ API.boot = async () => {
   try {
     const cfg = await API.req('GET', '/config');
     API.on = true;
-    if (cfg.workspace) S.ws = cfg.workspace;
+    S.ws = 'ExtractIQ';   /* the brand name, whatever the database setting says */
     S.fieldDefs.splice(0, S.fieldDefs.length, ...cfg.fieldDefs);
     S.templates.splice(0, S.templates.length, ...cfg.templates);
     Object.assign(S.revCfg, cfg.revCfg);
@@ -299,6 +299,8 @@ API.regTable = R => {
   const widths = [26, 44, 10, 10, 16, 12, 20, 10, ...Array(n).fill(7), 12, 46, 40, 7, 20, 12, ...fc.map(() => 18)];
   return { n, head, rows, widths };
 };
+/* every Excel export carries an About sheet, so the file says where it came from */
+API.aboutSheet = (what, count) => ({ name: 'About', head: ['ExtractIQ', ''], widths: [22, 60], rows: [['Exported from', 'ExtractIQ'], ['Export', what], ['Records', count], ['Exported on', new Date().toLocaleString()], ['Developed by', 'Jaison Pallivilayil Raju'], ['Owner', 'Jaison Pallivilayil Raju']] });
 /* a small box with a bar, so a long export shows what it is doing */
 API.xprog = title => {
   const box = document.createElement('div'); box.className = 'mo show';
@@ -327,8 +329,8 @@ API.exportRegDb = async kind => {
       const rows = R.map(r => [r.DrawingNumber, r.Title, r.LatestRevision, r.LatestStage, r.Discipline || r.DisciplineCode, r.SheetTypeCode, r.Levels, r.IssueCount, ...Array.from({ length: T.n }, (_, i) => r['R' + (i + 1)] || ''), r.FileName, r.PdfPath, r.Sheet, r.Received, r.BatchKey].map(v => v ?? ''));
       const w = [2.3, 3.4, .6, .7, 1.1, .8, 1.2, .5, ...Array(T.n).fill(.55), 2.2, 2.6, .5, 1.4, .8];
       name = base + '.pdf'; type = 'application/pdf';
-      blob = X.pdf('Saved drawing register', `${S.ws} · ${R.length} drawings · exported ${new Date().toLocaleString()}`, head, rows, w);
-    } else { await pr.set('Writing the Excel workbook…', .6); const x = X.xlsx([{ name: 'Register', head: T.head, rows: T.rows, widths: T.widths }]); name = base + '.xlsx'; type = x.type; blob = x; }
+      blob = X.pdf('ExtractIQ · Saved drawing register', `${R.length} drawings · exported ${new Date().toLocaleString()}`, head, rows, w);
+    } else { await pr.set('Writing the Excel workbook…', .6); const x = X.xlsx([{ name: 'Register', head: T.head, rows: T.rows, widths: T.widths }, API.aboutSheet('Saved register', R.length + ' drawings')]); name = base + '.xlsx'; type = x.type; blob = x; }
     await pr.set('Downloading ' + name + '…', .9);
     download(name, kind === 'csv' ? blob : [blob], type);
     await pr.done(`Downloaded ${name} · ${R.length} drawings`);
@@ -350,7 +352,7 @@ API.exportRegAll = async () => {
     await API.ensureRaw(R);
     const rows = regDbRows(), T = API.regTable(rows.length ? rows : (RG.rows || []));
     pr.close();
-    exportDB(R, [{ name: 'register', head: T.head, rows: T.rows, widths: T.widths }]);
+    exportDB(R, [API.aboutSheet('All register data', R.length + ' pages'), { name: 'register', head: T.head, rows: T.rows, widths: T.widths }]);
   } catch (e) { pr.fail('Could not load the register data: ' + (e && e.message || e)); }
 };
 
