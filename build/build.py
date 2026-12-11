@@ -102,6 +102,8 @@ rep("  ws: 'PNCA Design Technology',", "  ws: 'ExtractIQ',")
 rep('<small>Design Technology</small>', '<small>Developer · Owner</small>')
 rep("(PW - M - 60).toFixed(2)} ${(M - 8).toFixed(2)} Td (${pe(`Page ${i + 1} of ${pages.length}`)})", "(PW - M - 150).toFixed(2)} ${(M - 8).toFixed(2)} Td (${pe(`ExtractIQ · Page ${i + 1} of ${pages.length}`)})")
 
+rep('<h1>Workspace</h1><p>Upload, match and review in one place</p>', '<h1>ExtractIQ</h1><p>Workspace · upload, match and review in one place</p>')
+
 # batch ids must stay unique after a batch is cleared (they used to be counted from the number of batches)
 rep("'B-0' + (194 + S.batches.length)",
     "'B-0' + Math.max(194 + S.batches.length, 1 + Math.max((typeof API !== 'undefined' && API.batchFloor) || 0, ...S.batches.map(b => parseInt(String(b.id).slice(3)) || 0)))", 2)

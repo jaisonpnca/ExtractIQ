@@ -1446,7 +1446,7 @@ const flagsHTML = p => { const A = attention(p); if (!A.items.length) return A.s
 const flagsHTML_old = p => (p.flags || []).map(f => `<div class="flag ${f.sev === 'Error' ? 'p-err' : 'p-warn'}">${esc(f.msg)}</div>`).join('');
 
 V.upload = () => {
-  return `<div class="wrap full"><div class="uhead2"><div class="uh-t"><h1>Workspace</h1><p>Upload, match and review in one place</p></div><div id="upst" class="uh-s"></div>
+  return `<div class="wrap full"><div class="uhead2"><div class="uh-t"><h1>ExtractIQ</h1><p>Workspace · upload, match and review in one place</p></div><div id="upst" class="uh-s"></div>
   <div class="row uh-b"><span class="sample">Drop up to ${MAX_FILES} PDFs anywhere${PDF ? '' : ' · <b style="color:var(--red)">PDF reader did not load</b>'}</span><span class="btn pri sm" id="pickF">Choose files</span><span class="btn sm" id="pickD">Choose folder</span><button class="btn sm" id="wMid" title="Hide the middle (preview) panel to give the list and the data panel more room">${API.midOff() ? 'Show middle panel' : 'Hide middle panel'}</button><button class="btn sm" id="wClr" title="Remove everything loaded in the workspace (the batch shown, or all batches) so a new set can be uploaded" style="color:var(--red);border-color:var(--red)">Clear workspace</button></div></div>
   <input type="file" id="fi" accept=".pdf,application/pdf" multiple hidden><input type="file" id="fd" webkitdirectory multiple hidden>
   <div class="ws${API.midOff() ? ' nov' : ''}" id="ws">
