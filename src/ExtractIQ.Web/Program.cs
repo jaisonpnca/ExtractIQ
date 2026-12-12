@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.IO.Compression;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -66,5 +67,20 @@ app.MapWorkspaceApi();
 app.MapRulesApi();
 
 app.Logger.LogInformation("ExtractIQ storage folder: {Root}", app.Services.GetRequiredService<StorageService>().Root);
+// open the app in the browser when it starts (Development only), so the Visual Studio start button and `dotnet run` both open it.
+// Switch off with "OpenBrowser": false in appsettings.json.
+if (app.Environment.IsDevelopment() && app.Configuration.GetValue("OpenBrowser", true))
+{
+    app.Lifetime.ApplicationStarted.Register(() =>
+    {
+        try
+        {
+            var url = app.Urls.FirstOrDefault() ?? "http://localhost:5080";
+            Process.Start(new ProcessStartInfo(url.Replace("0.0.0.0", "localhost").Replace("[::]", "localhost")) { UseShellExecute = true });
+        }
+        catch { /* no browser available: open the address by hand */ }
+    });
+}
+
 app.Run();
 //
