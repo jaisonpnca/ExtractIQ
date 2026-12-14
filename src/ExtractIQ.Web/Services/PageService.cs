@@ -69,7 +69,9 @@ public sealed class PageService
         }
         catch
         {
-            await tx.RollbackAsync(CancellationToken.None);
+            // after a deadlock (1205) SQL Server has already rolled back and the transaction is finished: rolling back again would
+            // throw "This SqlTransaction has completed" and hide the deadlock from Db.RetryDeadlockAsync, so the save would not be retried
+            try { await tx.RollbackAsync(CancellationToken.None); } catch (InvalidOperationException) { }
             throw;
         }
     }

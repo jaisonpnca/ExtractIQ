@@ -59,8 +59,8 @@ rep("    const low = Object.entries(p.fields || {}).filter(([, f]) => f.req && f
     "    const low = Object.entries(p.fields || {}).filter(([, f]) => f.req && f.conf < 0.9")
 
 # keep the value that was read before a person changed it
-rep("const def = fd(k) || {}; f.v = nv; f.src = 'Manual'; f.conf = 1;",
-    "const def = fd(k) || {}; if (f.orig === undefined && f.src !== 'Manual') f.orig = ov; f.v = nv; f.src = 'Manual'; f.conf = 1;")
+rep("const def = fd(k) || {}, tf = ((S.templates.find(t => t.id === p.tplId) || {}).fields || []).find(x => x.name === k) || {}, pat = tf.pattern || def.pattern; f.v = nv; f.src = 'Manual'; f.conf = 1;",
+    "const def = fd(k) || {}, tf = ((S.templates.find(t => t.id === p.tplId) || {}).fields || []).find(x => x.name === k) || {}, pat = tf.pattern || def.pattern; if (f.orig === undefined && f.src !== 'Manual') f.orig = ov; f.v = nv; f.src = 'Manual'; f.conf = 1;")
 
 # drawing info in the data panel
 rep('<div id="wflags">${flagsHTML(p)}</div>', '<div id="wflags">${flagsHTML(p)}</div>${API.intelHTML(p)}')

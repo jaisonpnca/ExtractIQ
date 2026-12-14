@@ -35,7 +35,7 @@ API.show = (st, msg) => {
 
 API.remoteFile = (id, name, size) => ({
   name: name || 'document.pdf', size: size || 0, _remote: true, url: API.url + '/documents/' + id + '/pdf',
-  arrayBuffer() { return fetch(this.url).then(r => { if (!r.ok) throw new Error('The stored PDF could not be loaded (' + r.status + ')'); return r.arrayBuffer(); }); }
+  arrayBuffer() { return fetch(this.url).then(r => { if (!r.ok) { const e = new Error(r.status === 404 ? 'This PDF was not kept on the server. Drop the file again to see the sheet.' : 'The stored PDF could not be loaded (' + r.status + ')'); e.notStored = r.status === 404; throw e; } return r.arrayBuffer(); }); }
 });
 
 /* what is saved for a page (everything except words and raw data, which go once) */
@@ -60,14 +60,16 @@ API.hydrate = x => {
 API.boot = async () => {
   view.innerHTML = '<div class="wrap"><p class="sample">Loading from the local server…</p></div>';
   API.show('load');
-  try { const h = await API.req('GET', '/health'); if (!h.ok) throw new Error(h.error || 'the database could not be reached'); }
+  /* a slow first connection after the server starts, or a load that meets uploads being saved, can fail once: try again before giving up */
+  const tries = async (what, fn) => { for (let i = 1; ; i++) { try { return await fn(); } catch (e) { if (i >= 4) throw e; API.show('load', `Loading from the local server… (${what}, try ${i + 1} of 4)`); await new Promise(r => setTimeout(r, 800 * i)); } } };
+  try { await tries('server', async () => { const h = await API.req('GET', '/health'); if (!h.ok) throw new Error(h.error || 'the database could not be reached'); }); }
   catch (e) {
     API.on = false; API.show('off');
-    setTimeout(() => toast('The local server or its database is not reachable, so nothing will be saved. ' + e.message), 400);
+    setTimeout(() => toast('The local server or its database is not reachable, so nothing will be saved. Reload the page to try again. ' + e.message), 400);
     return;
   }
   try {
-    const cfg = await API.req('GET', '/config');
+    const [cfg, list] = await tries('data', () => Promise.all([API.req('GET', '/config'), API.req('GET', '/pages')]));
     API.on = true;
     S.ws = 'ExtractIQ';   /* the brand name, whatever the database setting says */
     S.fieldDefs.splice(0, S.fieldDefs.length, ...cfg.fieldDefs);
@@ -81,7 +83,6 @@ API.boot = async () => {
     API.fdSent = JSON.stringify(S.fieldDefs); API.rvSent = JSON.stringify(S.revCfg);
     S.batches.forEach(b => API.batchSent.set(b.id, JSON.stringify(b)));
     API.loadMeasure(cfg.measure);
-    const list = await API.req('GET', '/pages');
     for (const x of list) { const p = API.hydrate(x); if (p) S.pages.push(p); }
     API.mapTruth();
     S.pages.forEach(p => API.sent.set(p.id, API.sig(p)));
@@ -90,7 +91,7 @@ API.boot = async () => {
     API.show('ok');
   } catch (e) {
     API.on = false; API.show('off', 'Could not load: ' + e.message);
-    setTimeout(() => toast('Loading from the local server failed: ' + e.message), 400);
+    setTimeout(() => toast('Loading from the local server failed, so nothing will be saved. Reload the page to try again. ' + e.message), 400);
     return;
   }
   setInterval(API.flush, 1500);
@@ -109,6 +110,7 @@ API.flush = async () => {
     { const s = JSON.stringify(S.fieldDefs); if (s !== API.fdSent) { API.show('saving'); await API.req('PUT', '/fielddefs', S.fieldDefs); API.fdSent = s; } }
     { const s = JSON.stringify(S.revCfg); if (s !== API.rvSent) { await API.req('PUT', '/settings', { 'RevTable.MaxRows': String(S.revCfg.max), 'RevTable.RevLabels': S.revCfg.rev, 'RevTable.DescLabels': S.revCfg.desc, 'RevTable.DateLabels': S.revCfg.date, 'RevTable.ByLabels': S.revCfg.by }); API.rvSent = s; } }
     for (const t of S.templates) { const s = JSON.stringify(t); if (API.tplSent.get(t.id) !== s) { API.show('saving'); await API.req('PUT', '/templates/' + t.id, t); API.tplSent.set(t.id, s); } }
+    for (const id of [...API.tplSent.keys()]) if (!S.templates.some(t => t.id === id)) { API.show('saving'); await API.req('DELETE', '/templates/' + id).catch(e => { if (!/not found|404/i.test(String(e && e.message))) throw e; }); API.tplSent.delete(id); }   // deleted in the app
     if (API.measureOn) { const s = JSON.stringify(S.synonyms); if (s !== API.synSent) { await API.req('PUT', '/synonyms', API.synRows(S.synonyms)); API.synSent = s; } }   // e.g. synonyms merged by a template import
 
     const todo = S.pages.filter(p => { if (!p.docId) return false; const s = API.sig(p); return (API.sent.get(p.id) !== s && API.failed.get(p.id) !== s) || (p.cellLines && !API.linesSent.has(p.id)); });

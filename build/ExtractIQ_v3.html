@@ -140,7 +140,7 @@ td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 .pg>svg,.pg>img{position:absolute;inset:0;width:100%;height:100%;display:block;border-radius:6px}
 .ov{position:absolute;inset:0}.ov.draw{cursor:crosshair;touch-action:none}.ov.pan{cursor:grab}.ov.pan:active{cursor:grabbing}
 .bx{position:absolute;border:2px solid var(--c);background:color-mix(in srgb,var(--c) 12%,transparent);border-radius:3px}
-.bx.sel{box-shadow:0 0 0 3px color-mix(in srgb,var(--c) 30%,transparent)}.bx.hl{background:color-mix(in srgb,var(--c) 30%,transparent)}.bx.flag{--c:#b42318}
+.bx.sel{box-shadow:0 0 0 3px color-mix(in srgb,var(--c) 30%,transparent);padding:0;font-size:inherit;font-weight:inherit}.bx.hl{background:color-mix(in srgb,var(--c) 30%,transparent)}.bx.flag{--c:#b42318}
 .bx .bt{position:absolute;left:-2px;bottom:100%;background:var(--c);color:#fff;font:500 11px Inter;padding:1px 7px;border-radius:5px 5px 5px 0;white-space:nowrap;pointer-events:none}
 .ov .bx{cursor:move}.bx .hd{position:absolute;right:-7px;bottom:-7px;width:14px;height:14px;background:#fff;border:2px solid var(--c);border-radius:50%;cursor:nwse-resize;display:none}.bx.sel .hd{display:block}
 .an{position:absolute;border:1.5px dashed #8a6bd6;border-radius:3px;pointer-events:none}
@@ -176,7 +176,7 @@ td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 .fl{display:flex;flex-direction:column;gap:10px}
 .fr{border-radius:18px;padding:12px 14px;cursor:pointer;display:grid;grid-template-columns:12px minmax(0,1fr) auto auto;gap:8px;align-items:center;transition:box-shadow .2s,background .2s}
 .fr:hover{background:rgba(255,255,255,.75)}
-.fr.sel{background:rgba(255,255,255,.9);box-shadow:0 0 0 2px #d6b36e,var(--sh)}
+.fr.sel{background:rgba(255,255,255,.9);box-shadow:0 0 0 2px #d6b36e,var(--sh);height:auto;border:0;border-radius:18px;padding:12px 14px;font-size:inherit;font-weight:inherit;appearance:none}/* undo the dropdown style .sel, which a selected card also matches */
 .fr .dot{width:10px;height:10px;border-radius:50%}
 .fr .nmi{border:1px solid transparent;border-radius:10px;padding:4px 8px;font-weight:500;font-size:15px;background:transparent;width:100%}
 .fr .nmi:hover{border-color:var(--line2)}.fr .nmi:focus{border-color:var(--gold);outline:0;background:#fff}
@@ -535,6 +535,7 @@ body.still .blob{animation-play-state:paused}
 const ENG = (() => {
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const median = a => { if (!a.length) return 0; const s = [...a].sort((x, y) => x - y), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
+const normNS = s => norm(s).replace(/ /g, '');   /* norm without spaces: touching pieces of one label compare equal to spaced words */
 const norm = s => String(s || '').toUpperCase().replace(/[^A-Z0-9]+/g, ' ').replace(/\b([A-Z]{1,2}) (\d{1,3})\b/g, '$1$2').replace(/\s+/g, ' ').trim();
 const ISO = [['A0', 1189, 841], ['A1', 841, 594], ['A2', 594, 420], ['A3', 420, 297], ['A4', 297, 210]];
 function isoSize(w, h) { const L = Math.max(w, h), S = Math.min(w, h); for (const [n, a, b] of ISO) if (Math.abs(L - a) <= 10 && Math.abs(S - b) <= 10) return n; return 'Custom'; }
@@ -581,7 +582,7 @@ function inBox(words, b) {
   for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) { const a = g.cells.get(i * GN + j); if (a) for (const k of a) if (hit(words[k])) idx.push(k); }
   idx.sort((x, y) => x - y); return idx.map(k => words[k]);
 }
-function lines(ws) {
+function lines(ws, apart) {   /* apart: keep every word separate, as anchor text must be (anchors are found by their first word) */
   if (!ws.length) return [];
   const a = median(ws.map(w => w.a || 0)), r = a * Math.PI / 180, c = Math.cos(r), s = Math.sin(r);
   const P = ws.map(w => { const cx = (w.x0 + w.x1) / 2, cy = (w.y0 + w.y1) / 2; return { w, u: cx * c + cy * s, v: -cx * s + cy * c, h: Math.abs(a) > 45 ? (w.x1 - w.x0) : (w.y1 - w.y0) }; });
@@ -589,7 +590,9 @@ function lines(ws) {
   P.sort((p, q) => p.v - q.v);
   const L = [];
   for (const p of P) { const l = L[L.length - 1]; if (l && Math.abs(p.v - l.v) <= tol) { l.items.push(p); l.v = (l.v * (l.items.length - 1) + p.v) / l.items.length; } else L.push({ v: p.v, items: [p] }); }
-  return L.map(l => l.items.sort((p, q) => p.u - q.u).map(p => p.w.t).join(' '));
+  /* pieces the PDF wrote touching (no gap) are one word: "24026-QT-APT-06-100-0" + "2" -> "...-02" */
+  const span = w => { const e0 = w.x0 * c + w.y0 * s, e1 = w.x1 * c + w.y1 * s; return [Math.min(e0, e1), Math.max(e0, e1)]; };
+  return L.map(l => l.items.sort((p, q) => p.u - q.u).reduce((o, p, k, arr) => { if (!k) return p.w.t; const gap = span(p.w)[0] - span(arr[k - 1].w)[1], h = Math.min(p.h, arr[k - 1].h), seq = p.w.ii == null || arr[k - 1].w.ii == null || Math.abs(p.w.ii - arr[k - 1].w.ii) === 1; return o + (!apart && seq && gap < h * 0.12 && gap > -h * 0.2 ? '' : ' ') + p.w.t; }, ''));
 }
 function combine(ls, mode) {
   if (mode === 'List') return ls.filter(Boolean);
@@ -625,7 +628,7 @@ function anchorCands(page, an, t) {
 function scoreTemplate(page, t) {
   if (page.quality === 'None' || !page.words.length) return { score: 0 };
   const sizeOk = Math.abs(page.wMm - t.wMm) <= t.tol && Math.abs(page.hMm - t.hMm) <= t.tol, sizeD = Math.abs(page.wMm - t.wMm) + Math.abs(page.hMm - t.hMm);
-  if (t.keyword) { const kb = t.kb ? mapBox(t.kb, t, page) : [0, 0, 1, 1]; if (!norm(inBox(page.words, kb).map(w => w.t).join(' ')).includes(norm(t.keyword))) return { score: 0, sizeD }; }
+  if (t.keyword) { const kb = t.kb ? mapBox(t.kb, t, page) : [0, 0, 1, 1]; if (!normNS(inBox(page.words, kb).map(w => w.t).join(' ')).includes(normNS(t.keyword))) return { score: 0, sizeD }; }
   if (!t.anchors.length) return { score: sizeOk ? (t.keyword ? 0.9 : 0.6) : 0, dx: 0, dy: 0, found: 0, total: 0, sizeD };
   const C = t.anchors.map(a => anchorCands(page, a, t));
   let best = null;
@@ -640,7 +643,7 @@ function scoreTemplate(page, t) {
     if (!o) return; const an = t.anchors[i];
     if (an.cell) { /* keyword in cell: the whole label must be printed inside its cell */
       const cb = mapBox(an.cell, t, page, o.dxm / page.wMm, o.dym / page.hMm), m2x = 2 / page.wMm, m2y = 2 / page.hMm;
-      if (!norm(inBox(page.words, [cb[0] - m2x, cb[1] - m2y, cb[2] + m2x, cb[3] + m2y]).map(w => w.t).join(' ')).includes(norm(an.t))) return;
+      if (!normNS(inBox(page.words, [cb[0] - m2x, cb[1] - m2y, cb[2] + m2x, cb[3] + m2y]).map(w => w.t).join(' ')).includes(normNS(an.t))) return;
     }
     hits.push(o);
   });
@@ -950,7 +953,7 @@ function autodraft(page, fieldDefs) {
     if (!p) continue;
     const pad = 0.003;
     fields.push({ name: fd.name, box: [p.box[0] - pad, p.box[1] - pad, p.box[2] + pad, p.box[3] + pad].map(v => +clamp(v, 0, 1).toFixed(4)), mode: fd.mode || 'Join' });
-    if (p.label && anchors.length < 6) { const lt = lines(inBox(page.words, [p.label[0] - 0.001, p.label[1] - 0.001, p.label[2] + 0.001, p.label[3] + 0.001])).join(' '); if (lt && !anchors.some(a => a.t === lt)) anchors.push({ t: lt, b: p.label.map(v => +v.toFixed(4)) }); }
+    if (p.label && anchors.length < 6) { const lt = lines(inBox(page.words, [p.label[0] - 0.001, p.label[1] - 0.001, p.label[2] + 0.001, p.label[3] + 0.001]), true).join(' '); if (lt && !anchors.some(a => a.t === lt)) anchors.push({ t: lt, b: p.label.map(v => +v.toFixed(4)) }); }
   }
   return { fields, anchors };
 }
@@ -1274,6 +1277,17 @@ const pill = (cls, t) => `<span class="pill ${cls}">${esc(t)}</span>`;
 const stPill = p => p.status === 'Verified' ? pill('p-ok', 'Verified') : p.status === 'Auto' ? pill('p-info', 'Auto-accepted') : p.quality === 'None' ? pill('p-err', 'No text') : pill('p-warn', 'Needs review');
 const val = (p, k) => { const f = p.fields && p.fields[k]; if (!f) return ''; return Array.isArray(f.v) ? f.v.join(' | ') : f.v; };
 const confCol = c => c >= .9 ? 'var(--ok)' : c >= .7 ? 'var(--amb)' : 'var(--red)';
+/* delete a template: verified pages keep their values; the others are matched again */
+const deleteTemplate = id => {
+  const t0 = S.templates.find(x => x.id === id); if (!t0) return false;
+  const n = S.pages.filter(p => p.tplId === id).length;
+  if (!confirm(`Delete the template "${t0.name}" (v${t0.ver})?\n\n${n ? n + (n === 1 ? ' page uses' : ' pages use') + ' it. Verified pages keep their values; the others are matched again with the remaining templates.\n\n' : ''}This cannot be undone.`)) return false;
+  S.templates.splice(S.templates.indexOf(t0), 1);
+  for (const x of S.pages) if (x.status !== 'Verified') ENG.extract(x, CTX());
+  for (const x of S.pages) ENG.checks(x, CTX());
+  S.log.unshift([`Template ${t0.name} deleted`, 'You', now()]);
+  render(); badges(); toast('Deleted ' + t0.name); return true;
+};
 const tplName = id => { const t = S.templates.find(t => t.id === id); return t ? `${t.name} v${t.ver}` : ''; };
 
 /* ---------- accuracy ---------- */
@@ -1311,7 +1325,7 @@ function viewerHTML(p, o = {}) {
 function mountViewer(root, p, o = {}) {
   const vw = root.querySelector('.vw'), pg = root.querySelector('.pg'), ov = root.querySelector('.ov'), raw = root.querySelector('.raw');
   let extra = [];
-  if (p.real) renderImg(p).then(u => { if (!root.isConnected) return; const im = pg.querySelector('img'); if (im) { im.decoding = 'async'; im.src = u; const r = pg.querySelector('.rendering'); if (r) r.remove(); } }).catch(e => { if (!root.isConnected || (e && e.name === 'RenderingCancelledException')) return; const r = pg.querySelector('.rendering'); if (r) r.textContent = 'Could not render this page'; });
+  if (p.real) renderImg(p).then(u => { if (!root.isConnected) return; const im = pg.querySelector('img'); if (im) { im.decoding = 'async'; im.src = u; const r = pg.querySelector('.rendering'); if (r) r.remove(); } }).catch(e => { if (!root.isConnected || (e && e.name === 'RenderingCancelledException')) return; const r = pg.querySelector('.rendering'); if (r) r.textContent = e && e.notStored ? e.message : 'Could not render this page'; });
   const setZ = z => { VZ.z = Math.max(1, Math.min(16, z)); pg.style.width = (VZ.z * 100) + '%'; };
   const focus = (r) => {
     const vwW = vw.clientWidth - 20, vwH = vw.clientHeight - 20, ar = p.hMm / p.wMm, rw = Math.max(.01, r[2] - r[0]), rh = Math.max(.005, r[3] - r[1]);
@@ -1610,8 +1624,8 @@ function editField(el) {
   const p = pageById(WS.sel); if (!p) return; const k = el.dataset.wk, f = p.fields[k]; if (!f) return;
   const nv = f.mode === 'List' ? el.value.split('\n').map(s => s.trim()).filter(Boolean) : el.value.trim();
   const ov = Array.isArray(f.v) ? f.v.join('\n') : String(f.v ?? ''); if ((Array.isArray(nv) ? nv.join('\n') : nv) === ov) return;
-  const def = fd(k) || {}; f.v = nv; f.src = 'Manual'; f.conf = 1;
-  try { f.patOk = def.pattern && nv.length ? new RegExp(def.pattern).test(Array.isArray(nv) ? nv.join(' ') : nv) : null; } catch (e) { f.patOk = null; }
+  const def = fd(k) || {}, tf = ((S.templates.find(t => t.id === p.tplId) || {}).fields || []).find(x => x.name === k) || {}, pat = tf.pattern || def.pattern; f.v = nv; f.src = 'Manual'; f.conf = 1;
+  try { f.patOk = pat && nv.length ? new RegExp(pat).test(Array.isArray(nv) ? nv.join(' ') : nv) : null; } catch (e) { f.patOk = null; }
   ENG.checks(p, CTX());
   const row = el.closest('.fld'); row.querySelector('[data-src]').textContent = srcLbl(f); row.querySelector('.cb i').style.cssText = `width:100%;background:${confCol(1)}`;
   const fl = p.flags.find(x => x.field === k); row.classList.toggle('f-err', !!fl && fl.sev === 'Error'); row.classList.toggle('f-warn', !!fl && fl.sev !== 'Error');
@@ -1892,6 +1906,7 @@ let D = null;
 let drafting = false;
 function openDesigner(pageId, tplId, mode, pre) {
   const p = S.pages.find(x => x.id === pageId);
+  if (tplId && !S.templates.some(x => x.id === tplId)) tplId = null;   // its template was deleted: draft a new one
   if (!tplId && !pre && p && p.real && fileRefs.get(p.docKey)) { if (drafting) return; drafting = true; draftFromPage(p).then(d => { drafting = false; openDesigner(pageId, null, mode, d); }, () => { drafting = false; openDesigner(pageId, null, mode, ENG.autodraft(p, S.fieldDefs)); }); return; }
   let t;
   if (tplId) { t = JSON.parse(JSON.stringify(S.templates.find(x => x.id === tplId))); }
@@ -1907,7 +1922,7 @@ V.designer = () => {
   const t = D.t; D.adding = false;
   return `<div class="dhead"><a class="back" href="#templates" aria-label="Back to templates">←</a><div class="dtitle"><input id="dn" value="${esc(t.name)}" aria-label="Template name"><span class="sample">${t.id ? 'Version ' + t.ver : 'New template'} · ${ENG.isoSize(t.wMm, t.hMm)} ${t.wMm} × ${t.hMm} mm · ${esc(t.orient)}${D.fromCells ? ` · ${D.fromCells} boxes taken from the cells their labels sit in` : D.fromAuto ? ' · boxes drafted from the labels on this page' : ''}</span></div>
   <label class="dpage"><span class="sample">Sample page</span><select class="sel" id="dPage">${S.pages.filter(x => x.quality !== 'None').map(x => `<option value="${x.id}" ${x === D.p ? 'selected' : ''}>${esc(val(x, 'Drawing Number') || x.file)}</option>`).join('')}</select></label>
-  <button class="btn" id="dExp">Export</button>${t.id ? `<button class="btn" id="dSaveV">Save as v${t.ver + 1}</button>` : ''}<button class="btn pri" id="dSaveN">Save as new template</button></div>
+  <button class="btn" id="dExp">Export</button>${t.id ? `<button class="btn" id="dDel" title="Delete this template" style="color:var(--red)">Delete</button><button class="btn" id="dSaveN" title="Keep the original and save these boxes as another template">Save as new template</button><button class="btn" id="dSaveV" title="Keep v${t.ver} in the history and save this as a new version">Save as v${t.ver + 1}</button><button class="btn pri" id="dSave" title="Overwrite v${t.ver} with these changes">Save</button>` : '<button class="btn pri" id="dSaveN">Save template</button>'}</div>
   <div class="dz">${viewerHTML(D.p, { draw: true, id: 'dvb', bar: '<button class="btn sm gold" id="dAdd">+ Add box</button>' })}
   <aside class="dside"><div class="dtabs"><button data-dt="fields" class="${DT === 'fields' ? 'on' : ''}">Fields <span id="dcount">${t.fields.length}</span></button><button data-dt="props" class="${DT === 'props' ? 'on' : ''}">Properties</button></div>
   <div class="dpane" data-pane="fields" ${DT === 'fields' ? '' : 'hidden'}><button class="btn gold addbig" id="dAdd2">+ Add box</button><p class="sample" style="margin:0 0 10px">Select a box on the sheet to move it, drag its corner to resize, double-click to rename. Values are read live from this page.</p><div class="fl" id="dfl"></div></div>
@@ -1941,6 +1956,8 @@ function bindDesigner() {
   fl.addEventListener('click', e => { const d = e.target.closest('[data-del]'); if (d) { delField(+d.dataset.del); return; } const r = e.target.closest('[data-fi]'); if (r) { D.sel = +r.dataset.fi; V1.paint(); fl.querySelectorAll('.fr').forEach(x => x.classList.toggle('sel', x.dataset.fi === r.dataset.fi)); } });
   /* settings for this layout, in each field card: keep the section open across repaints, save on change */
   D.fsOpen = new Set();
+  /* repaint without moving: the card being edited stays where it was on screen */
+  const keepPlace = (i, fn) => { const pane = fl.closest('.dpane'), at = x => { const r = fl.querySelector(`[data-fi="${i}"]`); return r ? r.getBoundingClientRect().top : null; }; const y0 = at(), st = pane ? pane.scrollTop : 0; fn(); if (!pane) return; pane.scrollTop = st; const y1 = at(); if (y0 != null && y1 != null) pane.scrollTop += y1 - y0; };
   fl.addEventListener('toggle', e => { const x = e.target.closest && e.target.closest('[data-fs]'); if (x) { if (x.open) D.fsOpen.add(+x.dataset.fs); else D.fsOpen.delete(+x.dataset.fs); } }, true);
   fl.addEventListener('change', e => {
     const ds = e.target.dataset; if (ds.fstrip == null && ds.fsyn == null && ds.fpat == null) return;
@@ -1948,10 +1965,10 @@ function bindDesigner() {
     if (ds.fstrip != null) { if (e.target.checked) f.strip = true; else delete f.strip; }
     if (ds.fsyn != null) { const v = e.target.value.split('|').map(x => x.trim()).filter(Boolean).join('|'); if (v) f.syn = v; else delete f.syn; }
     if (ds.fpat != null) { const v = e.target.value.trim(); if (v) { try { new RegExp(v); } catch (er) { toast('Not saved: the pattern is not a valid regular expression. ' + er.message); e.target.focus(); return; } f.pattern = v; } else delete f.pattern; }
-    D.fsOpen.add(i); paintList();
+    D.fsOpen.add(i); keepPlace(i, paintList);
   });
   fl.addEventListener('keydown', e => { if ((e.target.dataset.fsyn != null || e.target.dataset.fpat != null) && e.key === 'Enter') e.target.blur(); });
-  fl.addEventListener('change', e => { const m = e.target.dataset.mode; if (m != null) { t.fields[+m].mode = e.target.value; paintList(); } const rn = e.target.dataset.ren; if (rn != null) { const n = e.target.value.trim(); if (!n) { e.target.value = t.fields[+rn].name; return; } t.fields[+rn].name = n; ensureField(n, t.fields[+rn].mode); V1.paint(); paintList(); toast('Renamed to ' + n); } });
+  fl.addEventListener('change', e => { const m = e.target.dataset.mode; if (m != null) { t.fields[+m].mode = e.target.value; keepPlace(+m, paintList); } const rn = e.target.dataset.ren; if (rn != null) { const n = e.target.value.trim(); if (!n) { e.target.value = t.fields[+rn].name; return; } t.fields[+rn].name = n; ensureField(n, t.fields[+rn].mode); V1.paint(); paintList(); toast('Renamed to ' + n); } });
   fl.addEventListener('keydown', e => { if (e.target.dataset.ren != null && e.key === 'Enter') e.target.blur(); });
   fl.addEventListener('mouseover', e => { const r = e.target.closest('[data-fi]'); ov.querySelectorAll('.bx').forEach(b => b.classList.toggle('hl', !!r && b.dataset.i === r.dataset.fi)); });
   const delField = i => { const f = t.fields.splice(i, 1)[0]; D.sel = -1; V1.paint(); paintList(); toast('Deleted ' + f.name, () => { t.fields.splice(i, 0, f); }); };
@@ -2006,7 +2023,7 @@ function bindDesigner() {
     $('#pno').onclick = () => { closePop(); setAdd(false); };
   }
   D.keys = e => { if (location.hash !== '#designer') return; const tag = document.activeElement.tagName; if (e.key === 'Escape') { closePop(); setAdd(false); } if (/INPUT|TEXTAREA|SELECT/.test(tag)) return; if ((e.key === 'Delete' || e.key === 'Backspace') && D.sel >= 0) { e.preventDefault(); delField(D.sel); } if (e.key === 'a' || e.key === 'A') setAdd(!D.adding); };
-  const save = asNew => {
+  const save = (asNew, same) => {
     if (!t.fields.length) { toast('Add at least one box first'); return; }
     const reg = [Math.min(...t.fields.map(f => f.box[0])) - .03, Math.min(...t.fields.map(f => f.box[1])) - .03, Math.max(...t.fields.map(f => f.box[2])) + .03, Math.max(...t.fields.map(f => f.box[3])) + .03];
     const syn = new Set(S.fieldDefs.flatMap(f => f.syn.split('|').map(s => s.split(' ')[0].toUpperCase())));
@@ -2014,7 +2031,7 @@ function bindDesigner() {
     const before = new Set(S.pages.filter(x => x.tplId).map(x => x.id));
     if (p.real && (asNew || !t.id || !t.source || !srcFile(t))) t.source = { file: p.file, pageNo: p.pageNo, docKey: p.docKey };
     if (asNew || !t.id) { t.id = uid(); t.ver = 1; S.templates.push(t); }
-    else { t.ver++; const i = S.templates.findIndex(x => x.id === t.id); S.templates[i] = t; }
+    else { if (!same) t.ver++; const i = S.templates.findIndex(x => x.id === t.id); if (i < 0) S.templates.push(t); else S.templates[i] = t; }
     for (const x of S.pages) if (x.status !== 'Verified') ENG.extract(x, CTX());
     for (const x of S.pages) ENG.checks(x, CTX());
     const gained = S.pages.filter(x => x.tplId === t.id && !before.has(x.id)).length;
@@ -2024,6 +2041,8 @@ function bindDesigner() {
   };
   $('#dExp').onclick = () => exportTemplates([t]);
   if ($('#dSaveV')) $('#dSaveV').onclick = () => save(false); $('#dSaveN').onclick = () => save(true);
+  if ($('#dSave')) $('#dSave').onclick = () => save(false, true);
+  if ($('#dDel')) $('#dDel').onclick = () => { if (deleteTemplate(t.id)) location.hash = '#templates'; };
 }
 addEventListener('keydown', e => { if (D && D.keys) D.keys(e); });
 function ensureField(n, mode) { if (!fd(n)) S.fieldDefs.push({ name: n, type: 'Text', mode: mode || 'Join', syn: n }); }
@@ -2341,7 +2360,7 @@ const miniSVG = t => {
 };
 V.templates = () => `<div class="wrap"><div class="vh"><div><h1>Templates</h1><p>${S.templates.length} template${S.templates.length === 1 ? '' : 's'}. Each is a set of named boxes for one title block layout and sheet size.</p></div><div class="row"><label class="btn">Import file<input type="file" id="imp" accept=".json,.zip,application/json,application/zip" hidden></label><label class="btn">Import folder<input type="file" id="impD" webkitdirectory multiple hidden></label><button class="btn" id="expAll" ${S.templates.length ? '' : 'disabled'}>Export all</button><button class="btn pri" id="newT">New template from a page</button></div></div>
   <p class="sample" style="margin:-12px 0 18px">Export saves a folder per template: <b>template.json</b> (boxes, anchors, matching rules, field settings) and a <b>source</b> folder with the PDF it was drawn on. Import the folder, its .zip, a single .json or a configuration from the old tool. A template with the same name and sheet size is updated to a new version.</p>
-  <div class="tc">${S.templates.map(t => { const n = S.pages.filter(p => p.tplId === t.id).length; return `<div class="tcard">${miniSVG(t)}<div class="b"><h3>${esc(t.name)}</h3><span class="sample">v${t.ver} · ${ENG.isoSize(t.wMm, t.hMm)} ${t.wMm}×${t.hMm} mm · ${t.fields.length} fields · ${n} pages matched</span><span class="sample">${esc(t.fields.map(f => f.name).join(' · '))}</span><span class="sample src ${srcFile(t) ? 'ok' : ''}">${srcFile(t) ? 'Source PDF: ' + esc(t.source.file) + (t.source.pageNo > 1 ? ' · page ' + t.source.pageNo : '') : t.source ? 'Source PDF: ' + esc(t.source.file) + ' (not loaded, import its folder to include it)' : 'No source PDF: open it on a sheet and save to attach one'}</span><div class="row" style="margin-top:6px"><button class="btn sm" data-edit="${t.id}">Edit</button><button class="btn sm" data-dup="${t.id}">Duplicate</button><button class="btn sm" data-exp="${t.id}">Export</button><button class="btn sm" data-act="${t.id}">${t.active ? 'Disable' : 'Enable'}</button></div></div></div>`; }).join('')}<button class="tcard new" id="newT2"><span><b>+</b>New template from a page</span></button></div></div>`;
+  <div class="tc">${S.templates.map(t => { const n = S.pages.filter(p => p.tplId === t.id).length; return `<div class="tcard">${miniSVG(t)}<div class="b"><h3>${esc(t.name)}</h3><span class="sample">v${t.ver} · ${ENG.isoSize(t.wMm, t.hMm)} ${t.wMm}×${t.hMm} mm · ${t.fields.length} fields · ${n} pages matched</span><span class="sample">${esc(t.fields.map(f => f.name).join(' · '))}</span><span class="sample src ${srcFile(t) ? 'ok' : ''}">${srcFile(t) ? 'Source PDF: ' + esc(t.source.file) + (t.source.pageNo > 1 ? ' · page ' + t.source.pageNo : '') : t.source ? 'Source PDF: ' + esc(t.source.file) + ' (not loaded, import its folder to include it)' : 'No source PDF: open it on a sheet and save to attach one'}</span><div class="row" style="margin-top:6px"><button class="btn sm" data-edit="${t.id}">Edit</button><button class="btn sm" data-dup="${t.id}">Duplicate</button><button class="btn sm" data-exp="${t.id}">Export</button><button class="btn sm" data-act="${t.id}">${t.active ? 'Disable' : 'Enable'}</button><button class="btn sm" data-tdel="${t.id}" style="color:var(--red)">Delete</button></div></div></div>`; }).join('')}<button class="tcard new" id="newT2"><span><b>+</b>New template from a page</span></button></div></div>`;
 let ST = 'fields';
 V.settings = () => `<div class="wrap"><div class="vh"><div><h1>Settings</h1><p>${esc(S.ws)} · standalone · files stored in a local folder</p></div></div>
   <div class="tabs">${[['fields', 'Fields'], ['projects', 'Projects'], ['synonyms', 'Search synonyms'], ['revs', 'Revision table'], ['ai', 'AI'], ['truth', 'Correct values']].map(([k, l]) => `<a href="#settings" data-tab="${k}" class="${ST === k ? 'on' : ''}">${l}</a>`).join('')}</div>
@@ -2395,7 +2414,7 @@ function render() {
 }
 addEventListener('hashchange', render);
 view.addEventListener('click', e => {
-  const t = e.target.closest('[data-open],[data-acc],[data-edit],[data-custom],[data-choose],[data-create],[data-ri],[data-dup],[data-act],[data-rt],[data-tab],[data-fixt],[data-wi],[data-f],[data-fclr],[data-gtog],[data-revadd],[data-revdel],[data-revre],button,#pickF,#pickD');
+  const t = e.target.closest('[data-open],[data-acc],[data-edit],[data-custom],[data-choose],[data-create],[data-ri],[data-dup],[data-act],[data-tdel],[data-rt],[data-tab],[data-fixt],[data-wi],[data-f],[data-fclr],[data-gtog],[data-revadd],[data-revdel],[data-revre],button,#pickF,#pickD');
   if (!t) return; const d = t.dataset;
   if (d.open) { openPage(+d.open, !!d.hit, !!d.raw); return; }
   if (d.wi) { selectPage(+d.wi, false); return; }
@@ -2423,6 +2442,7 @@ view.addEventListener('click', e => {
   if (d.choose) { chooseTpl(d.choose.split(',').map(Number)); return; }
   if (d.ri) { RI = +d.ri; render(); return; }
   if (d.dup) { const t0 = S.templates.find(x => x.id === +d.dup); const c = JSON.parse(JSON.stringify(t0)); c.id = uid(); c.ver = 1; c.name += ' copy'; S.templates.push(c); render(); toast('Duplicated ' + t0.name); return; }
+  if (d.tdel) { deleteTemplate(+d.tdel); return; }
   if (d.act) { const t0 = S.templates.find(x => x.id === +d.act); t0.active = !t0.active; S.pages.forEach(p => p.status !== 'Verified' && ENG.extract(p, CTX())); render(); return; }
   if (d.rt != null) { SQ.terms.splice(+d.rt, 1); runSearch(); return; }
   if (d.tab) { e.preventDefault(); ST = d.tab; render(); return; }

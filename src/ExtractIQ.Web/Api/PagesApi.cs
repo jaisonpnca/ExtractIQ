@@ -50,7 +50,7 @@ public static class PagesApi
                 }
                 try
                 {
-                    results.Add(await ps.SaveAsync(c, p, rules, ct));
+                    results.Add(await Db.RetryDeadlockAsync(() => ps.SaveAsync(c, p, rules, ct), ct));
                 }
                 catch (Exception ex) when (ex is SqlException or InvalidOperationException or JsonException)
                 {

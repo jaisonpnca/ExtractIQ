@@ -48,6 +48,7 @@ public static class WorkspaceApi
     /// </summary>
     public static async Task<Cleared> ClearWorkspaceAsync(SqlConnection c, SqlTransaction tx, string? batch)
     {
+        await Db.LockRemovesAsync(c, tx);   // not at the same time as a replace
         var args = new { Batch = batch };
 
         // pages shown in the workspace within the scope. (No temp table: Dapper runs each call through sp_executesql, which drops it after every call.)
@@ -62,27 +63,31 @@ WHERE p.WorkspaceClearedUtc IS NULL AND (@Batch IS NULL OR b.BatchKey = @Batch)"
         var removed = await c.ExecuteScalarAsync<int>($"SELECT COUNT(*) {inScope} AND NOT {inRegister};", args, tx);
 
         // in the register: keep the page and all its data, hide it from the workspace. Everything else is deleted.
-        await c.ExecuteAsync($@"
+        // Documents go only when this clear took their last page (or they were left without pages over an hour ago): a file
+        // uploaded a moment ago whose pages the browser is still reading has no pages yet, and must not be deleted under it.
+        // One batch with a table variable (not a list parameter, which is limited to 2100 values).
+        var paths = (await c.QueryAsync<string>($@"
+DECLARE @Docs TABLE (DocumentId int PRIMARY KEY);
+INSERT @Docs SELECT DISTINCT p.DocumentId
+{inScope} AND NOT {inRegister};
+
 UPDATE p SET WorkspaceClearedUtc = SYSUTCDATETIME()
 {inScope} AND {inRegister};
 
 DELETE p
-{inScope} AND NOT {inRegister};", args, tx);
+{inScope} AND NOT {inRegister};
 
-        // documents of the scope that no longer have any page, and batches that no longer have any document
-        var paths = (await c.QueryAsync<string>(@"
-SELECT d.StoragePath
-FROM xiq.Documents d JOIN xiq.Batches b ON b.BatchId = d.BatchId
-WHERE (@Batch IS NULL OR b.BatchKey = @Batch) AND NOT EXISTS (SELECT 1 FROM xiq.Pages p WHERE p.DocumentId = d.DocumentId);", args, tx)).ToList();
-
-        await c.ExecuteAsync(@"
 DELETE d
+OUTPUT deleted.StoragePath
 FROM xiq.Documents d JOIN xiq.Batches b ON b.BatchId = d.BatchId
-WHERE (@Batch IS NULL OR b.BatchKey = @Batch) AND NOT EXISTS (SELECT 1 FROM xiq.Pages p WHERE p.DocumentId = d.DocumentId);
+WHERE (@Batch IS NULL OR b.BatchKey = @Batch)
+  AND NOT EXISTS (SELECT 1 FROM xiq.Pages p WHERE p.DocumentId = d.DocumentId)
+  AND (d.DocumentId IN (SELECT DocumentId FROM @Docs) OR d.UploadedAtUtc < DATEADD(hour, -1, SYSUTCDATETIME()));
 
+-- batches left without documents
 DELETE b
 FROM xiq.Batches b
-WHERE (@Batch IS NULL OR b.BatchKey = @Batch) AND NOT EXISTS (SELECT 1 FROM xiq.Documents d WHERE d.BatchId = b.BatchId);", args, tx);
+WHERE (@Batch IS NULL OR b.BatchKey = @Batch) AND NOT EXISTS (SELECT 1 FROM xiq.Documents d WHERE d.BatchId = b.BatchId);", args, tx)).ToList();
 
         await c.ExecuteAsync("INSERT xiq.AuditLog (Action, Entity, EntityId, AfterJson) VALUES (N'ClearWorkspace', N'Batch', 0, @Scope);",
             new { Scope = (batch ?? "ALL") + $": {removed} removed, {kept} kept in the register" }, tx);
@@ -96,6 +101,7 @@ WHERE (@Batch IS NULL OR b.BatchKey = @Batch) AND NOT EXISTS (SELECT 1 FROM xiq.
     /// </summary>
     public static async Task<Removed> RemoveAsync(SqlConnection c, SqlTransaction tx, string? batch, int? documentId, bool deleteBatches)
     {
+        await Db.LockRemovesAsync(c, tx);   // one remove at a time
         var args = new { Batch = batch, DocId = documentId };
         const string scope = "(@DocId IS NULL OR d.DocumentId = @DocId) AND (@Batch IS NULL OR b.BatchKey = @Batch)";
 

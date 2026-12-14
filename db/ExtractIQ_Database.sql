@@ -21,6 +21,9 @@ END
 GO
 CREATE DATABASE ExtractIQ;
 GO
+-- readers see the last committed rows instead of waiting for writers: loading the app while uploads are saved never blocks or deadlocks
+ALTER DATABASE ExtractIQ SET READ_COMMITTED_SNAPSHOT ON;
+GO
 USE ExtractIQ;
 GO
 CREATE SCHEMA xiq;

@@ -15,6 +15,12 @@ using Microsoft.AspNetCore.ResponseCompression;
  */
 var builder = WebApplication.CreateBuilder(args);
 
+// this computer's own settings (the real SQL Server instance, for example), kept out of Git by .gitignore:
+// appsettings.{Environment}.local.json, e.g. appsettings.Development.local.json. Command-line arguments still win.
+builder.Configuration.AddJsonFile($"appsettings.{builder.Environment.EnvironmentName}.local.json", optional: true, reloadOnChange: true);
+builder.Configuration.AddEnvironmentVariables();
+builder.Configuration.AddCommandLine(args);
+
 const long OneGb = 1L * 1024 * 1024 * 1024;
 builder.WebHost.ConfigureKestrel(o => o.Limits.MaxRequestBodySize = OneGb);
 builder.Services.Configure<FormOptions>(o =>

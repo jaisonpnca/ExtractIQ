@@ -228,6 +228,19 @@ INSERT xiq.AuditLog (Action, Entity, EntityId, AfterJson) VALUES (N'SaveTemplate
             return Results.Ok(new { id = key, templateId, version = ver });
         });
 
+        // delete a template with its boxes and versions (cascade). Pages keep their values; unverified pages are matched again in the app.
+        api.MapDelete("/templates/{key:int}", async (int key, Db db, CancellationToken ct) =>
+        {
+            await using var c = await db.OpenAsync(ct);
+            var r = await c.QuerySingleOrDefaultAsync<(int Id, string Name)?>(
+                "SELECT TemplateId, Name FROM xiq.Templates WHERE TemplateKey = @Key;", new { Key = key });
+            if (r is null) return Results.NotFound(new { error = "Template not found." });
+            await c.ExecuteAsync(@"DELETE xiq.Templates WHERE TemplateId = @Id;
+INSERT xiq.AuditLog (Action, Entity, EntityId, BeforeJson) VALUES (N'DeleteTemplate', N'Template', @Id, (SELECT @Name AS name FOR JSON PATH, WITHOUT_ARRAY_WRAPPER));",
+                new { r.Value.Id, r.Value.Name });
+            return Results.Ok(new { deleted = key });
+        });
+
         api.MapGet("/templates/{key:int}/versions", async (int key, Db db) =>
         {
             await using var c = await db.OpenAsync();
