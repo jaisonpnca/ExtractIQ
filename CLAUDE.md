@@ -66,8 +66,9 @@ AI	Phase 2
 OCR, password-protected PDFs, QR codes	Out of scope
 Register	No Clear button in the Register screen. The register is cleared from the back end if needed
 Workspace	Has a Clear button so a new set can be uploaded
-Re-upload	Uploading a file again replaces the current data
-Register view	Saved register only. Each sheet of a multi-sheet PDF counts as its own drawing
+Re-upload	Uploading a file again replaces the current data. Sheets already in the register stay there until the new copy's sheet is accepted (14 Dec)
+Same revision, different file	The file accepted last is the latest; the earlier one stays in the history marked as replaced (14 Dec)
+Register view	Saved register only. Each sheet of a multi-sheet PDF counts as its own drawing. # column, Template column (empty when no template), filter dropdowns on one line with the search box, column headings to sort, click a row for the sheet and everything read from it (no warnings) (14 Dec)
 Brand	ExtractIQ (not the PNCA team name), in the app and in exports
 
 Rule of thumb: the browser reads and extracts; the server understands and remembers.
@@ -94,7 +95,10 @@ ExtractIQ/
 ├─ db/
 │  ├─ ExtractIQ_Database.sql
 │  ├─ patch_2026-12-10_register_recent.sql
-│  └─ patch_2026-12-10b_register_all_data.sql
+│  ├─ patch_2026-12-10b_register_all_data.sql
+│  ├─ patch_2026-12-14_truth_synonyms_bench.sql
+│  ├─ patch_2026-12-14b_read_committed_snapshot.sql
+│  └─ patch_2026-12-14c_register_replace_and_template.sql
 ├─ docs/ExtractIQ_Concept_Workflow.md
 └─ src/ExtractIQ.Web/
    ├─ Program.cs
@@ -106,7 +110,7 @@ ExtractIQ/
 Setup and run
 SQL Server Express, Developer or LocalDB, plus SSMS.
 New database: run db/ExtractIQ_Database.sql (F5). Check that SELECT * FROM xiq.FieldDefs; SELECT * FROM xiq.Templates; returns 11 fields and 1 template.
-Existing database from before 10 Dec: run db/patch_2026-12-10b_register_all_data.sql only (it includes the earlier patch).
+Existing database from before 10 Dec: run db/patch_2026-12-10b_register_all_data.sql (it includes the earlier patch). Then run the 14 Dec patches in order: patch_2026-12-14_truth_synonyms_bench.sql, patch_2026-12-14b_read_committed_snapshot.sql (stop the app first), patch_2026-12-14c_register_replace_and_template.sql.
 Set appsettings.json:
 json
 "ConnectionStrings": { "ExtractIQ": "Server=(localdb)\\MSSQLLocalDB;Database=ExtractIQ;Trusted_Connection=True;TrustServerCertificate=True" },
@@ -128,7 +132,7 @@ Drawing intelligence and register checks on the server
 Review, edit (original value kept), accept; accepted pages go to the register
 Register with revision history, sheet gaps, extra columns for all read fields, batch and upload time
 Excel, CSV, PDF and all-data exports
-Clear workspace (registered pages are hidden, not deleted); re-upload replaces the earlier copy
+Clear workspace (registered pages are hidden, not deleted); re-upload replaces the earlier copy (its register sheets stay until the new ones are accepted)
 Search: term expansion and scan of all loaded pages, highlighted snippets
 Overview dashboard; template editor and template export; Settings including Drawing rules with a number tester
 Browser opens automatically in Development
@@ -151,7 +155,7 @@ Every revision received is kept as its own issue. Nothing is superseded.
 When AI is added: send short snippets only, never whole PDFs; company-approved AI only.
 7. Workflow
 #	Step	Where	What happens	Tables
-1	Drop PDFs	Browser	Files or folders; SHA-256 per file. The same file twice in one drop is skipped; in a later batch it replaces the earlier copy and its register entries	Batches, Documents
+1	Drop PDFs	Browser	Files or folders; SHA-256 per file. The same file twice in one drop is skipped; in a later batch it replaces the earlier copy; the earlier copy's register sheets stay (Documents.ReplacedUtc) until the new sheet is accepted	Batches, Documents
 2	Read page	Browser	Words with positions, text items, fonts, annotations, PDF info, size, rotation, text quality	PageRaw, PageText
 3	Match template	Browser	Corner-mm matching; anchors within 30 mm agreeing within 3 mm; keyword in cell; size only breaks ties	Templates, TemplateBoxes
 3b	No template	Browser	Read cell lines, pair labels to values, draft a template; the user saves it and the batch re-matches	TemplateVersions

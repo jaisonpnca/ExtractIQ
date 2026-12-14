@@ -8,7 +8,8 @@ namespace ExtractIQ.Web.Api;
 /// Workspace clear and re-upload.
 /// Clear workspace: pages that are NOT in the register are deleted. Pages that are in the register (verified and saved) stay in the
 /// database with all their data and are only hidden from the workspace (Pages.WorkspaceClearedUtc), so the register is never touched.
-/// Re-upload: a PDF uploaded again in a later batch replaces the earlier copy, its pages and its register entries (<see cref="RemoveAsync"/>).
+/// Re-upload: a PDF uploaded again in a later batch replaces the earlier copy (<see cref="ReplaceAsync"/>). Its register entries stay until
+/// the new copy's sheets are accepted.
 /// Templates, drawing rules, fields and settings are always kept. There is deliberately no clear button in the Register screen.
 /// </summary>
 public static class WorkspaceApi
@@ -93,6 +94,35 @@ WHERE (@Batch IS NULL OR b.BatchKey = @Batch) AND NOT EXISTS (SELECT 1 FROM xiq.
             new { Scope = (batch ?? "ALL") + $": {removed} removed, {kept} kept in the register" }, tx);
 
         return new Cleared(removed, kept, paths);
+    }
+
+    /// <summary>
+    /// The same file was uploaded again. The earlier copy's sheets that are not in the register are deleted. Sheets in the register
+    /// stay (hidden from the workspace) and the copy is marked replaced; accepting the new copy's sheet removes the old one
+    /// (xiq.usp_SaveToRegister). A copy with nothing in the register is deleted. Run inside the caller's transaction.
+    /// </summary>
+    public static async Task<Removed> ReplaceAsync(SqlConnection c, SqlTransaction tx, int documentId)
+    {
+        await Db.LockRemovesAsync(c, tx);
+        var r = await c.QueryFirstAsync<(int Pages, string? Path)>(@"
+DECLARE @N int;
+DELETE p FROM xiq.Pages p
+WHERE p.DocumentId = @Id AND NOT EXISTS (SELECT 1 FROM xiq.DrawingIssues di WHERE di.PageId = p.PageId);
+SET @N = @@ROWCOUNT;
+
+UPDATE xiq.Pages SET WorkspaceClearedUtc = ISNULL(WorkspaceClearedUtc, SYSUTCDATETIME()) WHERE DocumentId = @Id;
+
+DECLARE @Gone TABLE (StoragePath nvarchar(800));
+IF EXISTS (SELECT 1 FROM xiq.Pages WHERE DocumentId = @Id)
+    UPDATE xiq.Documents SET ReplacedUtc = SYSUTCDATETIME() WHERE DocumentId = @Id;
+ELSE
+    DELETE xiq.Documents OUTPUT deleted.StoragePath INTO @Gone WHERE DocumentId = @Id;
+
+INSERT xiq.AuditLog (Action, Entity, EntityId, AfterJson)
+VALUES (N'ReplaceDocument', N'Document', @Id, N'replaced by a new upload of the same file; register sheets kept until the new ones are accepted');
+
+SELECT @N AS Pages, (SELECT TOP 1 StoragePath FROM @Gone) AS Path;", new { Id = documentId }, tx);
+        return new Removed(r.Pages, 0, string.IsNullOrEmpty(r.Path) ? [] : [r.Path]);
     }
 
     /// <summary>

@@ -26,6 +26,10 @@ ALTER DATABASE ExtractIQ SET READ_COMMITTED_SNAPSHOT ON;
 GO
 USE ExtractIQ;
 GO
+-- needed for the filtered unique index on Documents, and saved with every procedure that writes to that table
+SET ANSI_NULLS ON;
+SET QUOTED_IDENTIFIER ON;
+GO
 CREATE SCHEMA xiq;
 GO
 
@@ -202,8 +206,11 @@ CREATE TABLE xiq.Documents (
     PdfInfoJson     nvarchar(max) NULL,                        -- Title, Author, Creator, Producer, dates
     MetaJson        nvarchar(max) NULL,                        -- everything the app read about the file
     UploadedAtUtc   datetime2 NOT NULL DEFAULT sysutcdatetime(),
-    CONSTRAINT UX_Documents_Sha UNIQUE (Sha256)
+    ReplacedUtc     datetime2 NULL                             -- set when the same file is uploaded again: this copy then keeps only its
+                                                               -- register pages, until the new copy's page is accepted
 );
+/* one current copy per file; replaced copies wait for their pages to be accepted again */
+CREATE UNIQUE INDEX UX_Documents_Sha ON xiq.Documents(Sha256) WHERE ReplacedUtc IS NULL;
 
 CREATE TABLE xiq.Pages (
     PageId          int IDENTITY PRIMARY KEY,
@@ -368,7 +375,7 @@ CREATE TABLE xiq.DrawingIssues (
     StageCode       nvarchar(20)  NULL,
     Title           nvarchar(max) NULL,
     IssueDate       date NULL,
-    IsConflict      bit NOT NULL DEFAULT 0,                    -- same revision already saved from another file
+    IsConflict      bit NOT NULL DEFAULT 0,                    -- replaced: a later file of the same revision was accepted (kept in the history)
     ReceivedAtUtc   datetime2 NOT NULL DEFAULT sysutcdatetime(),
     CONSTRAINT UX_DrawingIssues_Page UNIQUE (PageId)
 );
@@ -543,7 +550,7 @@ INSERT xiq.CheckCodes (Code, Severity, AttentionRank, ShortNote, Stage) VALUES
  (N'NO_TEXT',          N'Error', 100, N'Sheet has no text',                         N'Read'),
  (N'MISSING',          N'Error',  95, N'Required value missing',                    N'Extract'),
  (N'DUPLICATE',        N'Error',  90, N'Same drawing number twice with different titles', N'Register'),
- (N'SAME_REV_CHANGED', N'Error',  89, N'Same number and revision already in the register from a different file', N'Register'),
+ (N'SAME_REV_CHANGED', N'Error',  89, N'Same number and revision already in the register from a different file (accepting makes this file the latest)', N'Register'),
  (N'REV_MATCH',        N'Error',  88, N'Title block revision differs from the revision table', N'Extract'),
  (N'REV_OLDER',        N'Warn',   85, N'Older than a revision already in the register', N'Register'),
  (N'TPL_NONE',         N'Warn',   80, N'Template not found',                        N'Extract'),
@@ -596,7 +603,7 @@ CREATE VIEW xiq.vRegister AS
 SELECT dw.DrawingId, dw.DrawingNumber, dw.ProjectNumber, dw.DisciplineCode, ds.Name AS Discipline,
        dw.ZoneCode, dw.SheetTypeCode, dw.LevelsJson, dw.Title, dw.LatestRevision, dw.LatestStage,
        di.IssueDate, dw.IssueCount, dw.LastIssuedUtc, di.PageId AS LatestPageId, pg.PageKey AS LatestPageKey, doc.FileName,
-       doc.UploadedAtUtc, bt.BatchKey, pg.PageNo, doc.RelativePath,
+       doc.UploadedAtUtc, bt.BatchKey, pg.PageNo, doc.RelativePath, pg.DocumentId, tp.Name AS TemplateName,
        r.R1, r.R2, r.R3, r.R4, r.R5, r.R6, r.R7, r.R8, r.R9, r.R10, r.R11, r.R12, r.R13, r.R14, r.R15
 FROM xiq.Drawings dw
 LEFT JOIN xiq.Disciplines   ds  ON ds.Code = dw.DisciplineCode
@@ -604,6 +611,7 @@ LEFT JOIN xiq.DrawingIssues di  ON di.DrawingIssueId = dw.LatestIssueId
 LEFT JOIN xiq.Pages         pg  ON pg.PageId = di.PageId
 LEFT JOIN xiq.Documents     doc ON doc.DocumentId = pg.DocumentId
 LEFT JOIN xiq.Batches       bt  ON bt.BatchId = doc.BatchId
+LEFT JOIN xiq.Templates     tp  ON tp.TemplateKey = pg.TemplateKey
 LEFT JOIN (
     SELECT PageId,
        MAX(CASE WHEN Seq = 1  THEN RevCode END) AS R1,  MAX(CASE WHEN Seq = 2  THEN RevCode END) AS R2,
@@ -649,8 +657,10 @@ GO
 
 /* ---------------------------------------------------------------------
    8. Local register. A page is in the register while it is verified.
-      Every revision received is kept as its own issue; nothing is
-      superseded and nothing is sent outside this database.
+      Every revision received is kept as its own issue and nothing is sent
+      outside this database. When two different files carry the same
+      revision, the one accepted last is the latest; the other stays in the
+      history marked as replaced (IsConflict = 1).
    --------------------------------------------------------------------- */
 
 /* Recalculate the register row of one drawing from its issues (display only) */
@@ -665,9 +675,18 @@ BEGIN
         RETURN;
     END
 
+    /* the same revision from several files: the one accepted last counts, the others are marked replaced */
+    UPDATE di SET IsConflict = CASE WHEN EXISTS (
+        SELECT 1 FROM xiq.DrawingIssues o
+        WHERE o.DrawingId = di.DrawingId AND ISNULL(o.Revision, N'') = ISNULL(di.Revision, N'')
+          AND (o.ReceivedAtUtc > di.ReceivedAtUtc OR (o.ReceivedAtUtc = di.ReceivedAtUtc AND o.DrawingIssueId > di.DrawingIssueId)))
+        THEN 1 ELSE 0 END
+    FROM xiq.DrawingIssues di
+    WHERE di.DrawingId = @DrawingId;
+
     DECLARE @LatestId int = (SELECT TOP 1 DrawingIssueId FROM xiq.DrawingIssues
                              WHERE DrawingId = @DrawingId
-                             ORDER BY IsConflict ASC, ISNULL(RevRank, -1) DESC, ReceivedAtUtc DESC);
+                             ORDER BY ISNULL(RevRank, -1) DESC, IsConflict ASC, ReceivedAtUtc DESC, DrawingIssueId DESC);
 
     UPDATE dw SET
         LatestIssueId   = @LatestId,
@@ -719,11 +738,11 @@ BEGIN
 
     DECLARE @Dwg nvarchar(400), @Rev nvarchar(100), @Title nvarchar(max), @Proj nvarchar(50), @Status nvarchar(20),
             @RevRank int, @Stage nvarchar(20), @Disc nvarchar(10), @Zone nvarchar(20),
-            @SheetType nvarchar(20), @Levels nvarchar(400), @IssueDate date, @Sha char(64);
+            @SheetType nvarchar(20), @Levels nvarchar(400), @IssueDate date, @Sha char(64), @DocId int, @PageNo int;
 
     SELECT @Dwg = NULLIF(LTRIM(RTRIM(p.DrawingNumber)), N''), @Rev = p.Revision, @Title = p.Title, @Proj = p.ProjectNumber,
            @Status = p.Status, @RevRank = i.RevRank, @Stage = i.StageCode, @Disc = i.DisciplineCode, @Zone = i.ZoneCode,
-           @SheetType = i.SheetTypeCode, @Levels = i.LevelsJson, @Sha = d.Sha256
+           @SheetType = i.SheetTypeCode, @Levels = i.LevelsJson, @Sha = d.Sha256, @DocId = p.DocumentId, @PageNo = p.PageNo
     FROM xiq.Pages p
     JOIN xiq.Documents d ON d.DocumentId = p.DocumentId
     LEFT JOIN xiq.PageDrawingInfo i ON i.PageId = p.PageId
@@ -739,7 +758,9 @@ BEGIN
     BEGIN TRAN;
 
     /* the page may already be in the register under an older drawing number */
-    DECLARE @OldDrawingId int = (SELECT DrawingId FROM xiq.DrawingIssues WHERE PageId = @PageId);
+    /* saving again keeps the time it was first accepted, so the newest accepted file stays the newest */
+    DECLARE @OldDrawingId int, @Received datetime2;
+    SELECT @OldDrawingId = DrawingId, @Received = ReceivedAtUtc FROM xiq.DrawingIssues WHERE PageId = @PageId;
     DELETE xiq.DrawingIssues WHERE PageId = @PageId;
 
     DECLARE @DrawingId int = (SELECT DrawingId FROM xiq.Drawings WITH (UPDLOCK, HOLDLOCK) WHERE DrawingNumber = @Dwg);
@@ -758,20 +779,44 @@ BEGIN
         WHERE di.DrawingId = @DrawingId AND ISNULL(di.Revision, N'') = ISNULL(@Rev, N'') AND d2.Sha256 <> @Sha AND di.IsConflict = 0)
         THEN 1 ELSE 0 END;
 
-    INSERT xiq.DrawingIssues (DrawingId, PageId, Revision, RevRank, StageCode, Title, IssueDate, IsConflict)
-    VALUES (@DrawingId, @PageId, @Rev, @RevRank, @Stage, @Title, @IssueDate, @Conflict);
+    INSERT xiq.DrawingIssues (DrawingId, PageId, Revision, RevRank, StageCode, Title, IssueDate, IsConflict, ReceivedAtUtc)
+    VALUES (@DrawingId, @PageId, @Rev, @RevRank, @Stage, @Title, @IssueDate, 0, ISNULL(@Received, SYSUTCDATETIME()));
+
+    /* the same file was uploaded again: its earlier copy kept this sheet in the register until now. Accepting the new
+       copy's sheet replaces it: the earlier sheet, and the earlier document once it has no sheets left, are deleted. */
+    DECLARE @Old TABLE (PageId int PRIMARY KEY, DocumentId int, DrawingId int NULL);
+    INSERT @Old (PageId, DocumentId, DrawingId)
+    SELECT p2.PageId, p2.DocumentId, di.DrawingId
+    FROM xiq.Pages p2
+    JOIN xiq.Documents d2 ON d2.DocumentId = p2.DocumentId
+    LEFT JOIN xiq.DrawingIssues di ON di.PageId = p2.PageId
+    WHERE d2.Sha256 = @Sha AND d2.ReplacedUtc IS NOT NULL AND d2.DocumentId <> @DocId AND p2.PageNo = @PageNo;
+    DELETE di FROM xiq.DrawingIssues di JOIN @Old o ON o.PageId = di.PageId;
+    DELETE p  FROM xiq.Pages p JOIN @Old o ON o.PageId = p.PageId;
 
     EXEC xiq.usp_RefreshDrawing @DrawingId;
     IF @OldDrawingId IS NOT NULL AND @OldDrawingId <> @DrawingId EXEC xiq.usp_RefreshDrawing @OldDrawingId;
+    DECLARE @Rd int = (SELECT MIN(DrawingId) FROM @Old WHERE DrawingId <> @DrawingId AND DrawingId <> ISNULL(@OldDrawingId, -1));
+    WHILE @Rd IS NOT NULL
+    BEGIN
+        EXEC xiq.usp_RefreshDrawing @Rd;
+        SET @Rd = (SELECT MIN(DrawingId) FROM @Old WHERE DrawingId > @Rd AND DrawingId <> @DrawingId AND DrawingId <> ISNULL(@OldDrawingId, -1));
+    END
+
+    DECLARE @Gone TABLE (StoragePath nvarchar(800));
+    DELETE d OUTPUT deleted.StoragePath INTO @Gone
+    FROM xiq.Documents d
+    WHERE d.DocumentId IN (SELECT DocumentId FROM @Old) AND NOT EXISTS (SELECT 1 FROM xiq.Pages p WHERE p.DocumentId = d.DocumentId);
 
     INSERT xiq.AuditLog (UserInitials, Action, Entity, EntityId, AfterJson)
     VALUES (@User, N'SaveToRegister', N'Page', @PageId,
             CONCAT(N'{"drawing":"', STRING_ESCAPE(@Dwg, 'json'), N'","revision":"', STRING_ESCAPE(ISNULL(@Rev, N''), 'json'),
-                   N'","conflict":', CASE WHEN @Conflict = 1 THEN N'true' ELSE N'false' END, N'}'));
+                   N'","replacesFile":', CASE WHEN @Conflict = 1 THEN N'true' ELSE N'false' END, N'}'));
 
     COMMIT;
 
-    SELECT @DrawingId AS DrawingId, @Conflict AS IsConflict;
+    /* stored PDFs of replaced copies that were deleted: the app removes the files after its commit */
+    SELECT StoragePath FROM @Gone WHERE StoragePath <> N'';
 END
 GO
 

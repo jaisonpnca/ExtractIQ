@@ -39,7 +39,7 @@ public static class DocumentsApi
                     await c.ExecuteAsync("EXEC sp_getapplock @Resource = @R, @LockMode = N'Exclusive', @LockOwner = N'Transaction', @LockTimeout = 120000;",
                         new { R = "xiq.sha." + sha }, tx);
                     var existing = await c.QueryFirstOrDefaultAsync<DocRow>(
-                        "SELECT d.DocumentId, d.StoragePath, d.FileName, b.BatchKey FROM xiq.Documents d JOIN xiq.Batches b ON b.BatchId = d.BatchId WHERE d.Sha256 = @Sha;",
+                        "SELECT d.DocumentId, d.StoragePath, d.FileName, b.BatchKey FROM xiq.Documents d JOIN xiq.Batches b ON b.BatchId = d.BatchId WHERE d.Sha256 = @Sha AND d.ReplacedUtc IS NULL;",
                         new { Sha = sha }, tx);
 
                     // the same file twice in one drop: keep the first
@@ -49,8 +49,9 @@ public static class DocumentsApi
                         return new UploadResult(existing.DocumentId, true, existing, null);
                     }
 
-                    // uploaded again in a later batch: the new upload replaces the stored copy, its pages and its register entries
-                    WorkspaceApi.Removed? removed = existing is null ? null : await WorkspaceApi.RemoveAsync(c, tx, null, existing.DocumentId, deleteBatches: false);
+                    // uploaded again in a later batch: the new upload replaces the earlier copy. Its sheets that are not in the register go now;
+                    // sheets in the register stay there until the new copy's sheet is accepted (xiq.usp_SaveToRegister then removes them).
+                    WorkspaceApi.Removed? removed = existing is null ? null : await WorkspaceApi.ReplaceAsync(c, tx, existing.DocumentId);
 
                     kept ??= tmp is not null ? st.Keep(tmp, batch, sha) : "";   // empty = the PDF is not stored
                     var id = await c.ExecuteScalarAsync<int>(@"

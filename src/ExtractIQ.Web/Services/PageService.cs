@@ -31,8 +31,10 @@ public sealed record PageResult(int Id, List<FlagOut> Sflags, IntelResult? Intel
 public sealed class PageService
 {
     private readonly IntelService _intel;
+    private readonly StorageService _st;
+    private readonly ILogger<PageService> _log;
 
-    public PageService(IntelService intel) => _intel = intel;
+    public PageService(IntelService intel, StorageService st, ILogger<PageService> log) { _intel = intel; _st = st; _log = log; }
 
     private static string? Field(JsonObject state, string name) =>
         J.Clean(J.Str(state["fields"]?[name]?["v"]));
@@ -61,10 +63,12 @@ public sealed class PageService
     public async Task<PageResult> SaveAsync(SqlConnection c, PageSave p, RuleSet rules, CancellationToken ct)
     {
         await using var tx = (SqlTransaction)await c.BeginTransactionAsync(ct);
+        var gone = new List<string>();   // stored PDFs of replaced copies removed by this save
         try
         {
-            var r = await SaveCoreAsync(c, tx, p, rules);
+            var r = await SaveCoreAsync(c, tx, p, rules, gone);
             await tx.CommitAsync(ct);
+            if (gone.Count > 0) Api.WorkspaceApi.DeleteFiles(_st, gone, _log);
             return r;
         }
         catch
@@ -76,7 +80,7 @@ public sealed class PageService
         }
     }
 
-    private async Task<PageResult> SaveCoreAsync(SqlConnection c, SqlTransaction tx, PageSave p, RuleSet rules)
+    private async Task<PageResult> SaveCoreAsync(SqlConnection c, SqlTransaction tx, PageSave p, RuleSet rules, List<string> gone)
     {
         var s = p.State;
         var facts = Facts(s);
@@ -266,7 +270,7 @@ VALUES (@PageId, @Seq, @RevCode, @Description, @DatePrinted, @DateIso, @ByText, 
 
         // drawing intelligence + register checks, then the register itself
         var (sflags, intel) = await ApplyIntelAsync(c, tx, pageId, facts, rules);
-        var inReg = await SyncRegisterAsync(c, tx, pageId, status, facts);
+        var inReg = await SyncRegisterAsync(c, tx, pageId, status, facts, gone);
         return new PageResult(p.Id, sflags, intel, inReg, null);
     }
 
@@ -295,7 +299,7 @@ WHERE dw.DrawingNumber = @Dwg AND di.PageId <> @PageId;", new { Dwg = dn, PageId
                 var rev = IntelService.Norm(facts.Revision);
                 if (issues.Any(i => IntelService.Norm(i.Revision) == rev && !string.Equals(i.Sha256, sha, StringComparison.OrdinalIgnoreCase)))
                     intel.Flags.Add(new ServerFlag("SAME_REV_CHANGED", "Revision",
-                        $"Revision {facts.Revision} of {dn} is already in the register from a different file."));
+                        $"Revision {facts.Revision} of {dn} is already in the register from a different file. Accepting this page makes it the latest; the earlier file stays in the history."));
                 var maxRank = issues.Max(i => i.RevRank);
                 if (intel.RevRank is not null && maxRank is not null && intel.RevRank < maxRank)
                 {
@@ -352,12 +356,16 @@ VALUES (@PageId, @NumberFormatId, @Project, @Discipline, @DisciplineFromTitle, @
         return (outFlags, intel);
     }
 
-    /// <summary>A page is in the register while it is verified and has a drawing number.</summary>
-    public static async Task<bool> SyncRegisterAsync(SqlConnection c, SqlTransaction tx, int pageId, string status, PageFacts facts)
+    /// <summary>
+    /// A page is in the register while it is verified and has a drawing number. Accepting a sheet of a re-uploaded file deletes
+    /// the earlier copy's sheet; stored PDFs of copies left empty are added to <paramref name="gone"/>, to delete after the commit.
+    /// </summary>
+    public static async Task<bool> SyncRegisterAsync(SqlConnection c, SqlTransaction tx, int pageId, string status, PageFacts facts, List<string>? gone = null)
     {
         if (status == "Verified" && J.Clean(facts.DrawingNumber) is not null)
         {
-            await c.ExecuteAsync("EXEC xiq.usp_SaveToRegister @PageId = @PageId;", new { PageId = pageId }, tx);
+            var paths = await c.QueryAsync<string>("EXEC xiq.usp_SaveToRegister @PageId = @PageId;", new { PageId = pageId }, tx);
+            gone?.AddRange(paths);
             return true;
         }
         await c.ExecuteAsync("EXEC xiq.usp_RemoveFromRegister @PageId = @PageId;", new { PageId = pageId }, tx);

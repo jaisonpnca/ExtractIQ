@@ -479,6 +479,15 @@ body.still .blob{animation-play-state:paused}
 .regt td.rc b{display:inline-block;min-width:16px;font-family:"JetBrains Mono",monospace;font-weight:600;margin-right:6px}.regt td.rc span{color:var(--mute)}
 .regt td.rc.lt{background:rgba(214,179,110,.16)}.regt td.rc.lt b{color:var(--goldd)}
 .regt td:nth-child(2){min-width:260px}.regt td:nth-child(1){min-width:190px}
+.regt.nb td:nth-child(1){min-width:0;width:1%;color:var(--mute);font-size:12px}.regt.nb td:nth-child(2){min-width:190px}.regt.nb td:nth-child(3){min-width:260px}
+.regt th[data-rsort]{cursor:pointer;user-select:none;white-space:nowrap}.regt th[data-rsort]:hover{color:var(--ink)}.regt th.on{color:var(--ink)}
+/* register filters: one line with the search box; the search box takes what is left */
+.flt .rdsel{display:contents}.flt .rdsel .sel{max-width:210px;text-overflow:ellipsis}.flt .rdsel .sel.on{background:var(--ink);color:#fff;border-color:var(--ink)}
+.flt:has(.rdsel){flex-wrap:nowrap;align-items:center}.flt:has(.rdsel) input{min-width:160px}
+@media(max-width:1180px){.flt:has(.rdsel){flex-wrap:wrap}}
+.mo.rp .body{grid-template-columns:minmax(0,1fr) 480px}.rpd .rpf{cursor:pointer;border-radius:8px}.rpd .rpf:hover{background:rgba(214,179,110,.12)}.rpd .rploc{color:var(--mute);font-size:11.5px;font-family:"JetBrains Mono",monospace}.rpd h4{margin:6px 0 0;font:600 13px Inter,sans-serif}
+.rpt{width:100%;font-size:12.5px;border-collapse:collapse}.rpt th{text-align:left;color:var(--mute);font-weight:500;padding:4px 6px}.rpt td{padding:5px 6px;border-top:1px solid var(--line);vertical-align:top}.rpt tr.lt td{background:rgba(214,179,110,.16)}
+@media(max-width:1000px){.mo.rp .body{grid-template-columns:minmax(0,1fr)}}
 .tcard .src{font-size:11.5px}.tcard .src.ok{color:var(--ok)}
 
 /* field labels as chips */

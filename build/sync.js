@@ -10,7 +10,7 @@ const API = {
   tplSent: new Map(), fdSent: '', rvSent: '', batchSent: new Map(),
   dup: [], rep: [], checks: {}
 };
-const RG = { src: 'pages', rows: null, gaps: null, sum: null, q: '', win: '', bt: '', sort: 'new' };
+const RG = { src: 'pages', rows: null, gaps: null, sum: null, q: '', win: '', tf: {}, sk: 'Received', sd: -1 };
 const RU = { tab: 'numberformats', data: null, busy: false, test: '' };
 
 API.req = async (method, path, body, isForm) => {
@@ -195,7 +195,7 @@ API.ensureRaw = async ps => {
     API.dup = []; API.rep = [];
     await _readFiles(files);
     API.mapTruth();
-    if (API.rep.length) { const n = API.rep.length; setTimeout(() => toast(`${n} file${n === 1 ? '' : 's'} replaced the copy already on the server: ${API.rep.slice(0, 3).join(', ')}${n > 3 ? '…' : ''}`), 2200); }
+    if (API.rep.length) { const n = API.rep.length; setTimeout(() => toast(`${n} file${n === 1 ? '' : 's'} replaced the copy already on the server: ${API.rep.slice(0, 3).join(', ')}${n > 3 ? '…' : ''}. Sheets already in the register stay there until you accept the new ones.`), 2200); }
     if (API.dup.length) { const n = API.dup.length; setTimeout(() => toast(`${n} file${n === 1 ? ' was' : 's were'} already on the server and skipped: ${API.dup.slice(0, 3).join(', ')}${n > 3 ? '…' : ''}`), 2800); }
     API.kick();
   };
@@ -236,27 +236,37 @@ API.intelHTML = p => {
   const _p = paintReg;
   paintReg = () => API.on ? API.paintRegDb() : _p();
 }
-API.regDbHTML = tog => `<div class="wrap full"><div class="vh"><div><h1>Register</h1><p>Saved on the local server: one row per drawing with its latest revision. Each sheet of a multi-sheet PDF is its own drawing, saved with all its data and the path of the PDF (the PDF itself is not stored). Clearing the workspace does not touch this register. Every revision received is kept; open a drawing to see them all.</p></div><div class="row">${tog}<div class="seg xp"><span>Export</span><button id="rdbX">Excel</button><button id="rdbP">PDF</button><button id="rdbC">CSV</button><button id="rdbA" title="Register, PDF details, every word and its position, fields, revisions, templates: one workbook">All data</button></div><button class="btn sm" id="rdbR">Refresh</button></div></div>
+API.regDbHTML = tog => `<div class="wrap full"><div class="vh"><div><h1>Register</h1><p>Saved on the local server: one row per drawing with its latest revision. Each sheet of a multi-sheet PDF is its own drawing, saved with all its data and the path of the PDF (the PDF itself is not stored). Clearing the workspace does not touch this register. Every revision received is kept. Use the filters to narrow it, a column heading to sort, and click a drawing to see everything read from it.</p></div><div class="row">${tog}<div class="seg xp"><span>Export</span><button id="rdbX">Excel</button><button id="rdbP">PDF</button><button id="rdbC">CSV</button><button id="rdbA" title="Register, PDF details, every word and its position, fields, revisions, templates: one workbook">All data</button></div><button class="btn sm" id="rdbR">Refresh</button></div></div>
   <div class="flt"><input id="rdq" placeholder="Filter by number, title, discipline, sheet type, level or batch" value="${esc(RG.q)}" aria-label="Filter">
     <select class="sel" id="rdw" aria-label="Received">${[['', 'Any time'], ['24h', 'Last 24 hours'], ['7d', 'Last 7 days']].map(([v, l]) => `<option value="${v}" ${RG.win === v ? 'selected' : ''}>Received: ${l}</option>`).join('')}</select>
-    <select class="sel" id="rdbt" aria-label="Batch"><option value="">All batches</option></select>
-    <select class="sel" id="rds" aria-label="Sort">${[['new', 'Newest first'], ['num', 'Drawing number']].map(([v, l]) => `<option value="${v}" ${RG.sort === v ? 'selected' : ''}>Sort: ${l}</option>`).join('')}</select></div>
-  <div class="sample" id="rdbS" style="margin:-4px 0 10px"></div>
-  <div class="panel" style="padding:6px 10px"><div class="tw regw"><table class="regt"><thead id="rdh"></thead><tbody id="rdb"><tr><td style="padding:20px;color:var(--mute)">Loading…</td></tr></tbody></table></div></div>
+<span id="rdtiles" class="rdsel"></span></div>
+  <div class="sample" id="rdbS" style="margin:0 0 10px"></div>
+  <div class="panel" style="padding:6px 10px"><div class="tw regw"><table class="regt nb"><thead id="rdh"></thead><tbody id="rdb"><tr><td style="padding:20px;color:var(--mute)">Loading…</td></tr></tbody></table></div></div>
   <div id="rdgap"></div></div>`;
-const RCOLS = [['DrawingNumber', 'Drawing Number', 'mono nw'], ['Title', 'Title', ''], ['LatestRevision', 'Latest rev', 'nw'], ['LatestStage', 'Stage', 'nw'], ['Discipline', 'Discipline', 'nw'], ['SheetTypeCode', 'Sheet type', 'nw'], ['Levels', 'Levels', ''], ['IssueCount', 'Revisions received', 'n'], ['FileName', 'File', ''], ['PdfPath', 'PDF path', ''], ['Sheet', 'Sheet', 'nw'], ['Received', 'Received', 'nw'], ['BatchKey', 'Batch', 'nw']];
+const RCOLS = [['DrawingNumber', 'Drawing Number', 'mono nw'], ['Title', 'Title', ''], ['LatestRevision', 'Latest rev', 'nw'], ['LatestStage', 'Stage', 'nw'], ['Discipline', 'Discipline', 'nw'], ['SheetTypeCode', 'Sheet type', 'nw'], ['TemplateName', 'Template', ''], ['Levels', 'Levels', ''], ['IssueCount', 'Revisions received', 'n'], ['FileName', 'File', ''], ['PdfPath', 'PDF path', ''], ['Sheet', 'Sheet', 'nw'], ['Received', 'Received', 'nw'], ['BatchKey', 'Batch', 'nw']];
 /* the server sends UTC times without a Z */
 const utcDate = s => s ? new Date(/(Z|[+-]\d\d:?\d\d)$/i.test(String(s)) ? s : s + 'Z') : null;
 const fmtRecv = s => { const d = utcDate(s); return d && !isNaN(d) ? d.toLocaleString([], { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : ''; };
 const RWIN = { '24h': 864e5, '7d': 7 * 864e5 };
 const lvTxt = j => { try { return (JSON.parse(j || '[]') || []).join(', '); } catch (e) { return ''; } };
-const regDbRows = () => {
+/* filter dropdowns beside the search box; each count allows for the other filters chosen */
+const RTILES = [['Discipline', r => r.Discipline || r.DisciplineCode || 'Unknown'], ['Stage', r => r.LatestStage || 'No stage'], ['Sheet type', r => r.SheetTypeCode || 'Unknown'],
+  ['Template', r => r.TemplateName || 'No template'], ['Batch', r => r.BatchKey || 'No batch']];
+const regBase = () => {
   const q = RG.q.trim().toLowerCase(), since = RWIN[RG.win] ? Date.now() - RWIN[RG.win] : 0;
-  const R = (RG.rows || []).map(r => ({ ...r, Levels: lvTxt(r.LevelsJson), Sheet: r.PageNo ?? '', PdfPath: r.RelativePath || r.FileName || '', Received: fmtRecv(r.LastIssuedUtc), ...Object.fromEntries((RG.fcols || []).map(c => [c[0], ((RG.fb || {})[r.LatestPageId] || {})[c[1]] ?? ''])) }))
-    .filter(r => (!RG.bt || r.BatchKey === RG.bt) && (!since || (utcDate(r.LastIssuedUtc) || 0) >= since) && (!q || rcols().map(c => r[c[0]] ?? '').join(' ').toLowerCase().includes(q)));
-  if (RG.sort === 'new') R.sort((a, b) => (utcDate(b.LastIssuedUtc) || 0) - (utcDate(a.LastIssuedUtc) || 0));
-  return R;
+  return (RG.rows || []).map(r => ({ ...r, Levels: lvTxt(r.LevelsJson), Sheet: r.PageNo ?? '', PdfPath: r.RelativePath || r.FileName || '', Received: fmtRecv(r.LastIssuedUtc), ...Object.fromEntries((RG.fcols || []).map(c => [c[0], ((RG.fb || {})[r.LatestPageId] || {})[c[1]] ?? ''])) }))
+    .filter(r => (!since || (utcDate(r.LastIssuedUtc) || 0) >= since) && (!q || rcols().map(c => r[c[0]] ?? '').join(' ').toLowerCase().includes(q)));
 };
+const regTiles = (R, skip) => R.filter(r => RTILES.every(([g, fn]) => g === skip || !RG.tf[g] || fn(r) === RG.tf[g]));
+const regSort = R => {
+  const k = RG.sk || 'Received', dir = RG.sd || 1, none = v => v == null || v === '';
+  const key = k === 'Received' ? r => (r.LastIssuedUtc ? +utcDate(r.LastIssuedUtc) : null) : k === 'IssueCount' || k === 'Sheet' ? r => (none(r[k]) ? null : +r[k]) : r => (none(r[k]) ? null : String(r[k]));
+  return R.map(r => [key(r), r]).sort((a, b) => {
+    const x = a[0], y = b[0]; if (none(x) || none(y)) return none(x) === none(y) ? 0 : none(x) ? 1 : -1;   // empty values always last
+    return dir * (typeof x === 'number' && typeof y === 'number' ? x - y : x.localeCompare(y, undefined, { numeric: true, sensitivity: 'base' }));
+  }).map(a => a[1]);
+};
+const regDbRows = () => regSort(regTiles(regBase()));
 /* every field read from the latest sheet becomes a column (Scale, Drawn by, Client, …) */
 const rcols = () => RCOLS.concat(RG.fcols || []);
 API.regPrep = () => {
@@ -276,33 +286,77 @@ API.paintRegDb = async () => {
     catch (e) { body.innerHTML = `<tr><td style="padding:20px;color:var(--red)">The register could not be loaded: ${esc(e.message)}</td></tr>`; return; }
     if (!$('#rdb')) return;
   }
-  { const bs = [...new Set((RG.rows || []).map(r => r.BatchKey).filter(Boolean))].sort().reverse(), sel = $('#rdbt');
-    if (sel && sel.options.length !== bs.length + 1) { if (RG.bt && !bs.includes(RG.bt)) RG.bt = ''; sel.innerHTML = '<option value="">All batches</option>' + bs.map(b => `<option value="${esc(b)}" ${RG.bt === b ? 'selected' : ''}>${esc(b)}</option>`).join(''); } }
+  { const base = regBase();
+    $('#rdtiles').innerHTML = RTILES.map(([g, fn]) => {
+      const m = new Map(); regTiles(base, g).forEach(r => { const v = fn(r); m.set(v, (m.get(v) || 0) + 1); });
+      if (RG.tf[g] && !m.has(RG.tf[g])) m.set(RG.tf[g], 0);
+      const vals = [...m.entries()].sort(g === 'Batch' ? (x, y) => String(y[0]).localeCompare(String(x[0]), undefined, { numeric: true }) : (x, y) => y[1] - x[1] || String(x[0]).localeCompare(String(y[0]), undefined, { numeric: true }));
+      return '<select class="sel' + (RG.tf[g] ? ' on' : '') + '" data-rtile="' + esc(g) + '" aria-label="' + esc(g) + '" title="' + esc(RG.tf[g] ? g + ': ' + RG.tf[g] : g) + '"><option value="">' + esc(g) + ': All</option>' +
+        vals.map(([v, c]) => '<option value="' + esc(v) + '"' + (RG.tf[g] === v ? ' selected' : '') + '>' + esc(v) + ' (' + c + ')</option>').join('') + '</select>';
+    }).join('') + (Object.values(RG.tf).some(Boolean) ? '<button class="btn sm" id="rdtX">Clear filters</button>' : ''); }
   const R = regDbRows(), n = regDbN(R);
-  $('#rdh').innerHTML = `<tr>${RCOLS.slice(0, 3).map(c => `<th>${c[1]}</th>`).join('')}${Array.from({ length: n }, (_, i) => `<th class="rc">R${i + 1}</th>`).join('')}${rcols().slice(3).map(c => `<th class="${c[2] === 'n' ? 'n' : ''}">${c[1]}</th>`).join('')}</tr>`;
+  const th = c => `<th class="${c[2] === 'n' ? 'n' : ''}${RG.sk === c[0] ? ' on' : ''}" data-rsort="${esc(c[0])}" title="Sort by ${esc(c[1])}">${esc(c[1])}${RG.sk === c[0] ? (RG.sd > 0 ? ' ▲' : ' ▼') : ''}</th>`;
+  $('#rdh').innerHTML = `<tr><th class="n sn">#</th>${RCOLS.slice(0, 3).map(th).join('')}${Array.from({ length: n }, (_, i) => `<th class="rc">R${i + 1}</th>`).join('')}${rcols().slice(3).map(th).join('')}</tr>`;
   const td = (r, c) => `<td class="${c[2]}" ${c[0] === 'FileName' || c[0] === 'PdfPath' ? 'style="overflow-wrap:anywhere;min-width:200px"' : ''}>${esc(r[c[0]] ?? '')}</td>`;
-  $('#rdb').innerHTML = R.map(r => `<tr data-rdw="${r.DrawingId}" style="cursor:pointer">${RCOLS.slice(0, 3).map(c => td(r, c)).join('')}${(() => { const pp = pageById(r.LatestPageKey), o = pp ? oldestFirst(pp) : [], L = pp && pp.revs && pp.revs.latest; return Array.from({ length: n }, (_, i) => { const x = o[i], code = x ? x.rev : r['R' + (i + 1)]; return code ? `<td class="rc ${(x ? x === L : code === r.LatestRevision) ? 'lt' : ''}" title="${esc(x ? [x.desc, x.by].filter(Boolean).join(' · ') : '')}"><b>${esc(code)}</b><span>${esc(x ? x.date : '')}</span></td>` : '<td class="rc"></td>'; }).join(''); })()}${rcols().slice(3).map(c => td(r, c)).join('')}</tr>`).join('')
-    || `<tr><td colspan="${rcols().length + n}" style="color:var(--mute);padding:20px">${RG.rows.length ? 'No drawings match.' : 'Nothing saved yet. Accept pages in the Workspace and they are saved here.'}</td></tr>`;
+  $('#rdb').innerHTML = R.map((r, ri) => `<tr data-rdw="${r.DrawingId}" style="cursor:pointer" title="Show everything read from this drawing"><td class="n sn">${ri + 1}</td>${RCOLS.slice(0, 3).map(c => td(r, c)).join('')}${(() => { const pp = pageById(r.LatestPageKey), o = pp ? oldestFirst(pp) : [], L = pp && pp.revs && pp.revs.latest; return Array.from({ length: n }, (_, i) => { const x = o[i], code = x ? x.rev : r['R' + (i + 1)]; return code ? `<td class="rc ${(x ? x === L : code === r.LatestRevision) ? 'lt' : ''}" title="${esc(x ? [x.desc, x.by].filter(Boolean).join(' · ') : '')}"><b>${esc(code)}</b><span>${esc(x ? x.date : '')}</span></td>` : '<td class="rc"></td>'; }).join(''); })()}${rcols().slice(3).map(c => td(r, c)).join('')}</tr>`).join('')
+    || `<tr><td colspan="${rcols().length + n + 1}" style="color:var(--mute);padding:20px">${RG.rows.length ? 'No drawings match.' : 'Nothing saved yet. Accept pages in the Workspace and they are saved here.'}</td></tr>`;
   const T = (RG.sum && RG.sum.totals) || {};
-  $('#rdbS').textContent = `${R.length} of ${RG.rows.length} drawings · ${T.Issues ?? 0} revisions received${T.Conflicts ? ` · ${T.Conflicts} received twice from different files` : ''}${(RG.sum && RG.sum.byDiscipline || []).length ? ' · ' + RG.sum.byDiscipline.map(d => `${d.Name} ${d.Drawings}`).join(', ') : ''} · R columns come from the revision table of the latest sheet`;
+  $('#rdbS').textContent = `${R.length} of ${RG.rows.length} drawings · ${T.Issues ?? 0} revisions received · R columns come from the revision table of the latest sheet`;
   const G = RG.gaps || [];
   $('#rdgap').innerHTML = G.length ? `<div class="panel" style="margin-top:14px"><h3 style="margin:0 0 6px">Gaps in sheet numbers</h3><p class="sample" style="margin:0 0 8px">Sheet numbers missing between verified drawings of the same series.</p>${G.map(g => `<div class="gap"><span class="mono">${esc([g.ProjectCode, g.DisciplineCode, g.ZoneCode, g.SeriesCode].filter(Boolean).join('-'))}</span><b>${g.MissingFrom === g.MissingTo ? 'sheet ' + g.MissingFrom : 'sheets ' + g.MissingFrom + '–' + g.MissingTo}</b></div>`).join('')}</div>` : '';
 };
-API.regHistory = async id => {
-  let H;
-  try { H = await API.req('GET', '/register/' + id + '/history'); } catch (e) { toast('History could not be loaded: ' + e.message); return; }
-  const d = (RG.rows || []).find(r => r.DrawingId === id) || {};
-  $('#moT').textContent = (d.DrawingNumber || 'Drawing') + ' · revisions received';
-  const fmt = s => fmtRecv(s);
-  $('#moB').innerHTML = `<div class="hist"><p class="sample">${esc(d.Title || '')}</p><div class="tw"><table><thead><tr><th>Rev</th><th>Rank</th><th>Stage</th><th>Title</th><th>Issue date</th><th>Saved</th><th>File</th><th></th><th></th></tr></thead><tbody>${H.map(h => `<tr><td class="mono"><b>${esc(h.Revision || '')}</b></td><td class="n">${h.RevRank ?? ''}</td><td>${esc(h.StageCode || '')}</td><td>${esc(h.Title || '')}</td><td class="nw">${h.IssueDate ? esc(String(h.IssueDate).slice(0, 10)) : ''}</td><td class="nw">${esc(fmt(h.ReceivedAtUtc))}</td><td style="overflow-wrap:anywhere">${esc(h.FileName || '')}</td><td>${h.IsLatest ? '<span class="pill p-ok">Latest</span>' : ''}${h.IsConflict ? '<span class="pill p-err">Same revision, different file</span>' : ''}</td><td>${pageById(h.PageKey) ? `<button class="btn sm" data-rhopen="${h.PageKey}">Open</button>` : ''}</td></tr>`).join('')}</tbody></table></div></div>`;
-  mo.classList.add('show');
+/* a drawing of the register: the sheet beside everything read from it, and every revision received (no checks or warnings) */
+API.regPopup = async (id, pageKey) => {
+  const d = (RG.rows || []).find(r => r.DrawingId === id) || {}, key = pageKey || d.LatestPageKey;
+  mo.classList.add('rp'); mo.dataset.rpd = id;
+  $('#moT').textContent = (d.DrawingNumber || 'Drawing') + (d.Title ? ' · ' + d.Title : '');
+  $('#moB').innerHTML = '<p class="sample" style="padding:20px">Loading the drawing…</p>'; mo.classList.add('show');
+  let H = [], p = pageById(key);
+  try {
+    const [h, list] = await Promise.all([API.req('GET', '/register/' + id + '/history').catch(() => []), p && p.words && p.words.length ? null : API.req('GET', '/pages?key=' + key)]);
+    H = h || []; if (list && list[0]) p = API.hydrate(list[0]);
+  } catch (e) { $('#moB').innerHTML = '<p class="sample" style="padding:20px;color:var(--red)">The drawing could not be loaded: ' + esc(e.message) + '</p>'; return; }
+  if (!mo.classList.contains('show') || mo.dataset.rpd !== String(id)) return;
+  if (!p) { $('#moB').innerHTML = '<p class="sample" style="padding:20px">This sheet is no longer on the server.</p>'; return; }
+  const cur = H.find(h => h.PageKey === key) || {}, I = p.intel || {}, tpl = p.tplId && S.templates.find(t => t.id === p.tplId);
+  const kv = rows => { const r = rows.filter(([, v]) => v != null && String(v) !== ''); return r.length ? '<dl>' + r.map(([k, v]) => '<dt>' + esc(k) + '</dt><dd>' + v + '</dd>').join('') + '</dl>' : '<p class="sample">Nothing read.</p>'; };
+  const e = v => esc(v == null ? '' : String(v)), list = a => (Array.isArray(a) ? a : []).join(', ');
+  const fields = Object.entries(p.fields || {}).filter(([k, f]) => (fd(k) || {}).type !== 'Table' && (Array.isArray(f.v) ? f.v.length : String(f.v ?? '').length));
+  const revs = oldestFirst(p), L = p.revs && p.revs.latest;
+  $('#moT').textContent = (val(p, 'Drawing Number') || d.DrawingNumber || p.file) + (val(p, 'Title') || d.Title ? ' · ' + (val(p, 'Title') || d.Title) : '');
+  /* where a value sits on the sheet, in mm from the top-left corner as shown */
+  const mm = bx => bx ? 'x ' + Math.round(bx[0] * p.wMm) + '–' + Math.round(bx[2] * p.wMm) + ' mm, y ' + Math.round(bx[1] * p.hMm) + '–' + Math.round(bx[3] * p.hMm) + ' mm' : '';
+  const how = f => [f.src, f.conf != null ? Math.round(f.conf * 100) + '%' : '', f.box ? 'at ' + mm(f.box) : 'no position'].filter(Boolean).join(' · ');
+  const T = p.revs, rsum = T && revs.length ? revs.length + ' row' + (revs.length > 1 ? 's' : '') + ' · latest ' + e(L ? L.rev : '') + (L && L.date ? ' · ' + e(L.date) : '') + (p.revsManual ? ' · edited' : '') : T ? 'Header found, no rows read' : 'No revision table found on this sheet';
+  const docId = p.docId || d.DocumentId;
+  mo.rpPage = p;
+  $('#moB').innerHTML = viewerHTML(p, { id: 'mvb' }) + '<aside class="det glass rpd">' +
+    '<div class="row" style="flex-wrap:wrap;gap:6px">' + (cur.Revision || d.LatestRevision ? '<span class="pill p-ok">Rev ' + e(cur.Revision ?? d.LatestRevision) + '</span>' : '') + (cur.StageCode || d.LatestStage ? '<span class="pill p-info">' + e(cur.StageCode || d.LatestStage) + '</span>' : '') +
+      '<span class="pill p-mute">' + (tpl ? 'Template: ' + e(tplName(p.tplId)) : p.tplId ? 'Template deleted' : 'No template') + '</span>' + (cur.IsLatest === 0 ? '<span class="pill p-mute">Earlier issue</span>' : '') +
+      '<span class="sp" style="flex:1"></span><button class="btn sm" data-rpraw="1" title="Every word, text item, line and annotation with its position on the sheet">Raw data &amp; locations</button></div>' +
+    '<h4>Read from the sheet</h4><p class="sample" style="margin:0">Click a value to show where it is on the sheet.</p><div>' + (fields.map(([k, f]) => '<div class="fv' + (f.box ? ' rpf' : '') + '"' + (f.box ? ' data-rpf="' + e(k) + '" title="Show on the sheet"' : '') + '><span>' + e(k) + (f.src === 'Manual' && f.orig != null ? ' · corrected, read as ' + e(f.orig) : '') + '</span><div style="white-space:pre-wrap">' + e(Array.isArray(f.v) ? f.v.join('\n') : f.v) + '</div><small class="rploc">' + e(how(f)) + '</small></div>').join('') || '<p class="sample">No values read.</p>') + '</div>' +
+    '<h4>Revision</h4>' + kv([['On the title block', e(val(p, 'Revision') || cur.Revision || d.LatestRevision)], ['Latest in the revision table', e(L ? L.rev : I.revTableLatest)], ['Date of that revision', e(L ? L.date : '')], ['Description', e(L ? L.desc : '')], ['By', e(L ? L.by : '')],
+      ['Prefix', e(I.revPrefix)], ['Number', e(I.revNumber)], ['Order rank', e(I.revRank)], ['Stage', e(I.stageName || I.stage || cur.StageCode)], ['Issue date', e((cur.IssueDate || d.IssueDate) ? String(cur.IssueDate || d.IssueDate).slice(0, 10) : '')], ['Revisions received', e(H.length || d.IssueCount)]]) +
+    '<h4>Revision table on the sheet</h4><p class="sample" style="margin:0">' + rsum + '</p>' + (revs.length ? '<div class="tw"><table class="rpt"><thead><tr><th>Rev</th><th>Description</th><th>Date</th><th>By</th><th>Location</th></tr></thead><tbody>' + revs.map(x => '<tr' + (x === L ? ' class="lt"' : '') + (x.box ? ' data-rpr="' + revs.indexOf(x) + '" style="cursor:pointer" title="Show on the sheet"' : '') + '><td class="mono"><b>' + e(x.rev) + '</b></td><td>' + e(x.desc) + '</td><td class="nw">' + e(x.date) + '</td><td>' + e(x.by) + '</td><td class="rploc">' + e(mm(x.box)) + '</td></tr>').join('') + '</tbody></table></div>' : '') +
+    '<h4>Drawing info</h4>' + kv([['Number format', e(I.numberFormat)], ['Project', e(I.project)], ['Discipline', e([I.discipline, I.disciplineName].filter(Boolean).join(' · '))], ['Zone', e(I.zone)], ['Series', e(I.series)], ['Sheet', e(I.sheet)], ['Suffix', e(I.suffix)],
+      ['Sheet type', e(I.sheetTypeName || I.sheetType)], ['Levels', e(list(I.levels))], ['Towers', e(list(I.towers))], ['Scale', e(I.nts ? 'NTS' : I.scale)], ['Stage', e(I.stageName || I.stage)]]) +
+    '<h4>Location</h4>' + kv([['File', e(p.file)], ['Folder path', e(d.RelativePath || (p.docMeta || {}).path || '')], ['Sheet', e(p.pageNo + (p.pages > 1 ? ' of ' + p.pages : ''))], ['Batch', e(p.batch || d.BatchKey)], ['Accepted', e(fmtRecv(cur.ReceivedAtUtc || d.LastIssuedUtc))],
+      ['Copy on the server', docId ? '<a href="' + API.url + '/documents/' + docId + '/pdf" target="_blank" rel="noopener">Open the stored PDF</a>' : ''],
+      ['Size', e(Math.round(p.wMm) + ' × ' + Math.round(p.hMm) + ' mm' + (p.iso ? ' · ' + p.iso : '') + (p.orient ? ' · ' + p.orient : ''))], ['Text layer', e(p.quality + (p.words ? ' · ' + p.words.length + ' words' : ''))], ['Template', tpl ? e(tplName(p.tplId)) : '']]) +
+    (H.length ? '<h4>Revisions received (' + H.length + ')</h4><div class="tw"><table class="rpt"><thead><tr><th>Rev</th><th>Stage</th><th>Accepted</th><th>File</th><th></th></tr></thead><tbody>' + H.map(h => '<tr' + (h.PageKey === key ? ' class="lt"' : '') + '><td class="mono"><b>' + e(h.Revision) + '</b></td><td>' + e(h.StageCode) + '</td><td class="nw">' + e(fmtRecv(h.ReceivedAtUtc)) + '</td><td style="overflow-wrap:anywhere">' + e(h.FileName) + '</td><td class="nw">' +
+      (h.IsLatest ? '<span class="pill p-ok">Latest</span>' : h.IsConflict ? '<span class="pill p-mute">Replaced by a later file</span>' : '') + (h.PageKey !== key ? ' <button class="btn sm" data-rpshow="' + h.PageKey + '">Show</button>' : '') + '</td></tr>').join('') + '</tbody></table></div>' : '') +
+    '</aside>';
+  const boxes = () => Object.entries(p.fields || {}).filter(([, f]) => f.box && f.v && String(f.v).length).map(([k, f], i) => ({ box: f.box, name: k, c: COLORS[i % COLORS.length] }));
+  mo.rpV = mountViewer($('#mvb'), p, { boxes, start: 'tb' });
 };
+/* the sheet popup of the Workspace has no register layout */
+{ const _op = openPage; openPage = (...a) => { mo.classList.remove('rp'); return _op(...a); }; }
 /* the table of the Saved register as shown (also the first sheet of the all-data workbook) */
 API.regTable = R => {
   const n = regDbN(R), fc = RG.fcols || [];
-  const head = ['Drawing Number', 'Title', 'Latest revision', 'Stage', 'Discipline', 'Sheet type', 'Levels', 'Revisions received', ...Array.from({ length: n }, (_, i) => 'R' + (i + 1)), 'Issue date', 'File', 'PDF path', 'Sheet', 'Received', 'Batch', ...fc.map(c => c[1])];
-  const rows = R.map(r => [r.DrawingNumber, r.Title, r.LatestRevision, r.LatestStage, r.Discipline || r.DisciplineCode, r.SheetTypeCode, r.Levels, r.IssueCount, ...Array.from({ length: n }, (_, i) => r['R' + (i + 1)] || ''), r.IssueDate ? String(r.IssueDate).slice(0, 10) : '', r.FileName, r.PdfPath, r.Sheet, r.Received, r.BatchKey, ...fc.map(c => r[c[0]])].map(v => v ?? ''));
-  const widths = [26, 44, 10, 10, 16, 12, 20, 10, ...Array(n).fill(7), 12, 46, 40, 7, 20, 12, ...fc.map(() => 18)];
+  const head = ['Drawing Number', 'Title', 'Latest revision', 'Stage', 'Discipline', 'Sheet type', 'Template', 'Levels', 'Revisions received', ...Array.from({ length: n }, (_, i) => 'R' + (i + 1)), 'Issue date', 'File', 'PDF path', 'Sheet', 'Received', 'Batch', ...fc.map(c => c[1])];
+  const rows = R.map(r => [r.DrawingNumber, r.Title, r.LatestRevision, r.LatestStage, r.Discipline || r.DisciplineCode, r.SheetTypeCode, r.TemplateName, r.Levels, r.IssueCount, ...Array.from({ length: n }, (_, i) => r['R' + (i + 1)] || ''), r.IssueDate ? String(r.IssueDate).slice(0, 10) : '', r.FileName, r.PdfPath, r.Sheet, r.Received, r.BatchKey, ...fc.map(c => r[c[0]])].map(v => v ?? ''));
+  const widths = [26, 44, 10, 10, 16, 12, 28, 20, 10, ...Array(n).fill(7), 12, 46, 40, 7, 20, 12, ...fc.map(() => 18)];
   return { n, head, rows, widths };
 };
 /* every Excel export carries an About sheet, so the file says where it came from */
@@ -331,9 +385,9 @@ API.exportRegDb = async kind => {
     if (kind === 'csv') { await pr.set('Writing the CSV file…', .6); name = base + '.csv'; type = 'text/csv;charset=utf-8'; blob = X.csv(T.head, T.rows); }
     else if (kind === 'pdf') {
       await pr.set('Laying out the PDF pages…', .6);
-      const head = ['Drawing Number', 'Title', 'Rev', 'Stage', 'Discipline', 'Sheet type', 'Levels', 'Revs', ...Array.from({ length: T.n }, (_, i) => 'R' + (i + 1)), 'File', 'PDF path', 'Sheet', 'Received', 'Batch'];
-      const rows = R.map(r => [r.DrawingNumber, r.Title, r.LatestRevision, r.LatestStage, r.Discipline || r.DisciplineCode, r.SheetTypeCode, r.Levels, r.IssueCount, ...Array.from({ length: T.n }, (_, i) => r['R' + (i + 1)] || ''), r.FileName, r.PdfPath, r.Sheet, r.Received, r.BatchKey].map(v => v ?? ''));
-      const w = [2.3, 3.4, .6, .7, 1.1, .8, 1.2, .5, ...Array(T.n).fill(.55), 2.2, 2.6, .5, 1.4, .8];
+      const head = ['Drawing Number', 'Title', 'Rev', 'Stage', 'Discipline', 'Sheet type', 'Template', 'Levels', 'Revs', ...Array.from({ length: T.n }, (_, i) => 'R' + (i + 1)), 'File', 'PDF path', 'Sheet', 'Received', 'Batch'];
+      const rows = R.map(r => [r.DrawingNumber, r.Title, r.LatestRevision, r.LatestStage, r.Discipline || r.DisciplineCode, r.SheetTypeCode, r.TemplateName, r.Levels, r.IssueCount, ...Array.from({ length: T.n }, (_, i) => r['R' + (i + 1)] || ''), r.FileName, r.PdfPath, r.Sheet, r.Received, r.BatchKey].map(v => v ?? ''));
+      const w = [2.3, 3.4, .6, .7, 1.1, .8, 1.4, 1.2, .5, ...Array(T.n).fill(.55), 2.2, 2.6, .5, 1.4, .8];
       name = base + '.pdf'; type = 'application/pdf';
       blob = X.pdf('ExtractIQ · Saved drawing register', `${R.length} drawings · exported ${new Date().toLocaleString()}`, head, rows, w);
     } else { await pr.set('Writing the Excel workbook…', .6); const x = X.xlsx([{ name: 'Register', head: T.head, rows: T.rows, widths: T.widths }, API.aboutSheet('Saved register', R.length + ' drawings')]); name = base + '.xlsx'; type = x.type; blob = x; }
@@ -616,7 +670,7 @@ API.benchTable = acc => {
 
 /* ---------- events for the new parts ---------- */
 view.addEventListener('click', e => {
-  const t = e.target.closest('[data-regsrc],[data-rdw],[data-rutab],[data-ruadd],[data-rudel],[data-syadd],[data-sydel],[data-bnadd],[data-bndel],#rdbX,#rdbP,#rdbA,#rdbC,#rdbR,#ruSave,#ruReload,#sySave,#syUndo,#bnSave,#bnUndo,#gtTpl,#gtClr,#gtDiff'); if (!t) return;
+  const t = e.target.closest('[data-regsrc],[data-rdw],[data-rsort],#rdtX,[data-rutab],[data-ruadd],[data-rudel],[data-syadd],[data-sydel],[data-bnadd],[data-bndel],#rdbX,#rdbP,#rdbA,#rdbC,#rdbR,#ruSave,#ruReload,#sySave,#syUndo,#bnSave,#bnUndo,#gtTpl,#gtClr,#gtDiff'); if (!t) return;
   const d = t.dataset;
   if (d.syadd) { SY.rows.push({ term: '', alts: '' }); render(); const i = document.querySelectorAll('[data-sy$="|term"]'); if (i.length) i[i.length - 1].focus(); return; }
   if (d.sydel != null) { SY.rows.splice(+d.sydel, 1); render(); return; }
@@ -630,7 +684,9 @@ view.addEventListener('click', e => {
   if (t.id === 'gtClr') { API.clearTruth(); return; }
   if (t.id === 'gtDiff') { API.truthDiffs(); return; }
   if (d.regsrc) { RG.src = d.regsrc; if (d.regsrc === 'db') RG.rows = null; render(); return; }
-  if (d.rdw) { API.regHistory(+d.rdw); return; }
+  if (d.rdw) { API.regPopup(+d.rdw); return; }
+  if (d.rsort) { if (RG.sk === d.rsort) RG.sd = -RG.sd; else { RG.sk = d.rsort; RG.sd = d.rsort === 'Received' || d.rsort === 'IssueCount' ? -1 : 1; } API.paintRegDb(); return; }
+  if (t.id === 'rdtX') { RG.tf = {}; API.paintRegDb(); return; }
   if (d.rutab) { RU.tab = d.rutab; document.querySelectorAll('#ruTabs button').forEach(b => b.classList.toggle('on', b === t)); API.paintRules(); return; }
   if (d.ruadd) { const D = RU_DEF[RU.tab], o = {}; D.cols.forEach(c => o[c[0]] = c[3] === 'bool' ? true : c[3] === 'int' ? 10 : ''); (RU.data[RU.tab] = RU.data[RU.tab] || []).push(o); API.paintRules(); return; }
   if (d.rudel != null) { RU.data[RU.tab].splice(+d.rudel, 1); API.paintRules(); return; }
@@ -654,10 +710,15 @@ view.addEventListener('input', e => {
   }
   if (t.dataset && t.dataset.ru) { const [i, k] = t.dataset.ru.split('|'), c = RU_DEF[RU.tab].cols.find(x => x[0] === k); RU.data[RU.tab][+i][k] = c[3] === 'bool' ? t.checked : c[3] === 'int' ? (t.value.trim() === '' ? null : +t.value) : t.value; if (RU.tab === 'numberformats') API.ruTest(); }
 });
-view.addEventListener('change', e => { const t = e.target; if (t.id === 'gtUp') { const f = t.files && t.files[0]; t.value = ''; if (f) API.uploadTruth(f); return; } if (t.id === 'rdw') { RG.win = t.value; API.paintRegDb(); return; } if (t.id === 'rdbt') { RG.bt = t.value; API.paintRegDb(); return; } if (t.id === 'rds') { RG.sort = t.value; API.paintRegDb(); return; } if (t.type === 'checkbox' && t.dataset && t.dataset.ru) { const [i, k] = t.dataset.ru.split('|'); RU.data[RU.tab][+i][k] = t.checked; } });
-mo.addEventListener('click', e => { const b = e.target.closest('[data-rhopen]'); if (b) { e.stopPropagation(); openPage(+b.dataset.rhopen); } });
+view.addEventListener('change', e => { const t = e.target; if (t.id === 'gtUp') { const f = t.files && t.files[0]; t.value = ''; if (f) API.uploadTruth(f); return; } if (t.id === 'rdw') { RG.win = t.value; API.paintRegDb(); return; } if (t.dataset && t.dataset.rtile != null) { RG.tf[t.dataset.rtile] = t.value; API.paintRegDb(); return; } if (t.type === 'checkbox' && t.dataset && t.dataset.ru) { const [i, k] = t.dataset.ru.split('|'); RU.data[RU.tab][+i][k] = t.checked; } });
+mo.addEventListener('click', e => {
+  const r = e.target.closest('[data-rpshow]'); if (r) { e.stopPropagation(); API.regPopup(+mo.dataset.rpd, +r.dataset.rpshow); return; }
+  if (e.target.closest('[data-rpraw]')) { e.stopPropagation(); openRaw(mo.rpPage); return; }
+  const fv = e.target.closest('[data-rpf],[data-rpr]'), p = mo.rpPage;
+  if (fv && p && mo.rpV) { e.stopPropagation(); const bx = fv.dataset.rpf != null ? (p.fields[fv.dataset.rpf] || {}).box : (oldestFirst(p)[+fv.dataset.rpr] || {}).box; if (bx) mo.rpV.focus(padBox(bx, .02)); return; } const b = e.target.closest('[data-rhopen]'); if (b) { e.stopPropagation(); openPage(+b.dataset.rhopen); } });
 
-/* a re-upload replaced a stored document: drop its pages here (the server already removed them and their register entries) */
+/* a re-upload replaced a stored document: drop its pages here. The server removed those not in the register; sheets in the
+   register stay there (hidden from the workspace) until the new copy's sheet is accepted. */
 API.dropDoc = docId => {
   const old = S.pages.filter(p => p.docId === docId); if (!old.length) return;
   const gone = new Set(old.map(p => p.id));
@@ -691,7 +752,7 @@ API.clearWorkspace = async () => {
     for (let i = S.pages.length - 1; i >= 0; i--) if (gone.has(S.pages[i].id)) S.pages.splice(i, 1);
     ps.forEach(p => { API.sent.delete(p.id); API.full.delete(p.id); API.linesSent.delete(p.id); API.failed.delete(p.id); if (p.docKey) { fileRefs.delete(p.docKey); docCache.delete(p.docKey); } });
     for (let i = S.batches.length - 1; i >= 0; i--) if (all || S.batches[i].id === b) { API.batchSent.delete(S.batches[i].id); S.batches.splice(i, 1); }
-    WS.sel = null; WS.shownSel = null; WS.batch = 'latest'; RG.rows = null; RG.gaps = null; RG.sum = null; RG.bt = '';
+    WS.sel = null; WS.shownSel = null; WS.batch = 'latest'; RG.rows = null; RG.gaps = null; RG.sum = null; RG.tf = {};
     const kept = res ? res.kept : 0;
     S.log.unshift([`Cleared ${all ? 'the workspace' : 'batch ' + b}: ${pl(n)}${kept ? `, ${pl(kept)} stay in the register` : ''}`, 'ExtractIQ', now()]);
     if (API.on) API.show('ok');

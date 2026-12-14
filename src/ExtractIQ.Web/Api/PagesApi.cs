@@ -63,7 +63,8 @@ public static class PagesApi
 
         // every page with its words, streamed so large workspaces do not sit in memory.
         // ?register=true returns instead every page that is in the register (including pages hidden by Clear workspace), for the full-data export.
-        api.MapGet("/", async (HttpContext http, Db db, bool? register, CancellationToken ct) =>
+        // ?register=true: every page in the register; ?key=n: one page (the register's drawing popup)
+        api.MapGet("/", async (HttpContext http, Db db, bool? register, int? key, CancellationToken ct) =>
         {
             await using var c = await db.OpenAsync(ct);
             await using var cmd = new SqlCommand($@"
@@ -75,8 +76,9 @@ SELECT p.PageKey, p.DocumentId, d.FileName, r.StateJson,
 FROM xiq.Pages p
 JOIN xiq.Documents d ON d.DocumentId = p.DocumentId
 LEFT JOIN xiq.PageRaw r ON r.PageId = p.PageId
-WHERE {(register == true ? "EXISTS (SELECT 1 FROM xiq.DrawingIssues di WHERE di.PageId = p.PageId)" : "p.WorkspaceClearedUtc IS NULL")}
+WHERE {(key is not null ? "p.PageKey = @Key" : register == true ? "EXISTS (SELECT 1 FROM xiq.DrawingIssues di WHERE di.PageId = p.PageId)" : "p.WorkspaceClearedUtc IS NULL")}
 ORDER BY p.PageId;", c) { CommandTimeout = 600 };
+            if (key is not null) cmd.Parameters.AddWithValue("@Key", key.Value);
 
             http.Response.ContentType = "application/json; charset=utf-8";
             await using var w = new Utf8JsonWriter(http.Response.Body);
