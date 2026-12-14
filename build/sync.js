@@ -10,11 +10,18 @@ const API = {
   tplSent: new Map(), fdSent: '', rvSent: '', batchSent: new Map(),
   dup: [], rep: [], checks: {}
 };
-const RG = { src: 'pages', rows: null, gaps: null, sum: null, q: '', win: '', tf: {}, sk: 'Received', sd: -1 };
+const RG = { rows: null, gaps: null, sum: null, q: '', win: '', tf: {}, sk: 'Received', sd: -1 };
 const RU = { tab: 'numberformats', data: null, busy: false, test: '' };
 
-API.req = async (method, path, body, isForm) => {
-  const o = { method, headers: {} };
+/* every request has a time limit (longer ones pass ms): a stalled server must not leave API.busy set for ever, which would stop autosave */
+API.req = async (method, path, body, isForm, ms) => {
+  const ac = new AbortController(), tm = setTimeout(() => ac.abort(), ms || (method === 'GET' && path.startsWith('/pages') ? 600000 : 120000));
+  try { return await API.reqCore(method, path, body, isForm, ac.signal); }
+  catch (e) { if (e && e.name === 'AbortError') throw new Error('the local server did not answer in time'); throw e; }
+  finally { clearTimeout(tm); }
+};
+API.reqCore = async (method, path, body, isForm, signal) => {
+  const o = { method, headers: {}, signal };
   if (body !== undefined) {
     if (isForm) o.body = body;
     else { o.headers['Content-Type'] = 'application/json'; o.body = JSON.stringify(body, (k, v) => k === '_k' ? undefined : v); }
@@ -26,7 +33,6 @@ API.req = async (method, path, body, isForm) => {
 };
 
 API.show = (st, msg) => {
-  API.st = st;
   const L = { ok: 'Saved on the local server', saving: 'Saving…', off: 'Not connected: nothing is saved', err: 'Not saved: retrying', load: 'Loading from the local server…' };
   const el = document.getElementById('srv'); if (!el) return;
   el.className = 'srv ' + st; el.title = msg || L[st];
@@ -76,7 +82,6 @@ API.boot = async () => {
     S.templates.splice(0, S.templates.length, ...cfg.templates);
     Object.assign(S.revCfg, cfg.revCfg);
     S.batches.splice(0, S.batches.length, ...cfg.batches);
-    API.checks = Object.fromEntries((cfg.checks || []).map(c => [c.code, c]));
     seq = Math.max(seq, cfg.nextId || 1);
     API.batchFloor = cfg.maxBatchNo || 0;
     S.templates.forEach(t => API.tplSent.set(t.id, JSON.stringify(t)));
@@ -86,7 +91,7 @@ API.boot = async () => {
     for (const x of list) { const p = API.hydrate(x); if (p) S.pages.push(p); }
     API.mapTruth();
     S.pages.forEach(p => API.sent.set(p.id, API.sig(p)));
-    seq = Math.max(seq, ...S.pages.map(p => p.id + 1), ...S.templates.map(t => (+t.id || 0) + 1));
+    seq = S.pages.reduce((m, p) => Math.max(m, p.id + 1), S.templates.reduce((m, t) => Math.max(m, (+t.id || 0) + 1), seq));
     S.log.unshift([`Loaded ${S.pages.length} page${S.pages.length === 1 ? '' : 's'} and ${S.templates.length} template${S.templates.length === 1 ? '' : 's'} from the local server`, 'ExtractIQ', now()]);
     API.show('ok');
   } catch (e) {
@@ -113,6 +118,7 @@ API.flush = async () => {
     for (const id of [...API.tplSent.keys()]) if (!S.templates.some(t => t.id === id)) { API.show('saving'); await API.req('DELETE', '/templates/' + id).catch(e => { if (!/not found|404/i.test(String(e && e.message))) throw e; }); API.tplSent.delete(id); }   // deleted in the app
     if (API.measureOn) { const s = JSON.stringify(S.synonyms); if (s !== API.synSent) { await API.req('PUT', '/synonyms', API.synRows(S.synonyms)); API.synSent = s; } }   // e.g. synonyms merged by a template import
 
+    const changed = [];
     const todo = S.pages.filter(p => { if (!p.docId) return false; const s = API.sig(p); return (API.sent.get(p.id) !== s && API.failed.get(p.id) !== s) || (p.cellLines && !API.linesSent.has(p.id)); });
     let i = 0;
     while (i < todo.length) {
@@ -133,8 +139,9 @@ API.flush = async () => {
         API.failed.delete(c.p.id); API.sent.set(c.p.id, c.sig);
         if (c.full) API.full.add(c.p.id);
         if (c.pl.cellLines) API.linesSent.add(c.p.id);
-        API.apply(c.p, r);
+        if (API.apply(c.p, r)) changed.push(c.p);
       }
+      API.repaintAll(changed); changed.length = 0;
     }
     if (todo.length) { RG.rows = null; if (location.hash === '#register' && API.on) API.paintRegDb(); }
     API.show(err ? 'err' : 'ok', err ? 'Some pages were not saved: ' + err : undefined);
@@ -144,18 +151,20 @@ API.flush = async () => {
 };
 
 /* the server's checks and drawing info come back with every save */
+/* the server's checks and drawing info come back with every save; true when something changed (the caller repaints once) */
 API.apply = (p, r) => {
   const before = JSON.stringify([p.sflags || [], p.intel || null, !!p.inReg]);
   p.sflags = r.sflags || []; p.intel = r.intel || null; p.inReg = !!r.inRegister;
-  if (before === JSON.stringify([p.sflags, p.intel, p.inReg])) return;
+  if (before === JSON.stringify([p.sflags, p.intel, p.inReg])) return false;
   if (p.status !== 'Verified') ENG.checks(p, CTX());
-  API.repaint(p);
+  return true;
 };
-API.repaint = p => {
+API.repaintAll = ps => {
+  if (!ps.length) return;
   badges();
   if (!$('#ws')) return;
-  updateItem(p); paintChips();
-  if (WS.sel === p.id && !($('#wsd') && $('#wsd').contains(document.activeElement))) paintData();
+  ps.forEach(p => updateItem(p)); paintChips();
+  if (ps.some(p => p.id === WS.sel) && !($('#wsd') && $('#wsd').contains(document.activeElement))) paintData();
 };
 
 API.uploadDoc = (f, bid) => {
@@ -236,7 +245,7 @@ API.intelHTML = p => {
   const _p = paintReg;
   paintReg = () => API.on ? API.paintRegDb() : _p();
 }
-API.regDbHTML = tog => `<div class="wrap full"><div class="vh"><div><h1>Register</h1><p>Saved on the local server: one row per drawing with its latest revision. Each sheet of a multi-sheet PDF is its own drawing, saved with all its data and the path of the PDF (the PDF itself is not stored). Clearing the workspace does not touch this register. Every revision received is kept. Use the filters to narrow it, a column heading to sort, and click a drawing to see everything read from it.</p></div><div class="row">${tog}<div class="seg xp"><span>Export</span><button id="rdbX">Excel</button><button id="rdbP">PDF</button><button id="rdbC">CSV</button><button id="rdbA" title="Register, PDF details, every word and its position, fields, revisions, templates: one workbook">All data</button></div><button class="btn sm" id="rdbR">Refresh</button></div></div>
+API.regDbHTML = tog => `<div class="wrap full"><div class="vh"><div><h1>Register</h1></div><div class="row">${tog}<div class="seg xp"><span>Export</span><button id="rdbX">Excel</button><button id="rdbP">PDF</button><button id="rdbC">CSV</button><button id="rdbA" title="Register, PDF details, every word and its position, fields, revisions, templates: one workbook">All data</button></div><button class="btn sm" id="rdbR">Refresh</button></div></div>
   <div class="flt"><input id="rdq" placeholder="Filter by number, title, discipline, sheet type, level or batch" value="${esc(RG.q)}" aria-label="Filter">
     <select class="sel" id="rdw" aria-label="Received">${[['', 'Any time'], ['24h', 'Last 24 hours'], ['7d', 'Last 7 days']].map(([v, l]) => `<option value="${v}" ${RG.win === v ? 'selected' : ''}>Received: ${l}</option>`).join('')}</select>
 <span id="rdtiles" class="rdsel"></span></div>
@@ -254,13 +263,12 @@ const RTILES = [['Discipline', r => r.Discipline || r.DisciplineCode || 'Unknown
   ['Template', r => r.TemplateName || 'No template'], ['Batch', r => r.BatchKey || 'No batch']];
 const regBase = () => {
   const q = RG.q.trim().toLowerCase(), since = RWIN[RG.win] ? Date.now() - RWIN[RG.win] : 0;
-  return (RG.rows || []).map(r => ({ ...r, Levels: lvTxt(r.LevelsJson), Sheet: r.PageNo ?? '', PdfPath: r.RelativePath || r.FileName || '', Received: fmtRecv(r.LastIssuedUtc), ...Object.fromEntries((RG.fcols || []).map(c => [c[0], ((RG.fb || {})[r.LatestPageId] || {})[c[1]] ?? ''])) }))
-    .filter(r => (!since || (utcDate(r.LastIssuedUtc) || 0) >= since) && (!q || rcols().map(c => r[c[0]] ?? '').join(' ').toLowerCase().includes(q)));
+  return (RG.rows || []).filter(r => (!since || r._t >= since) && (!q || r._q.includes(q)));
 };
 const regTiles = (R, skip) => R.filter(r => RTILES.every(([g, fn]) => g === skip || !RG.tf[g] || fn(r) === RG.tf[g]));
 const regSort = R => {
   const k = RG.sk || 'Received', dir = RG.sd || 1, none = v => v == null || v === '';
-  const key = k === 'Received' ? r => (r.LastIssuedUtc ? +utcDate(r.LastIssuedUtc) : null) : k === 'IssueCount' || k === 'Sheet' ? r => (none(r[k]) ? null : +r[k]) : r => (none(r[k]) ? null : String(r[k]));
+  const key = k === 'Received' ? r => (r._t || null) : k === 'IssueCount' || k === 'Sheet' ? r => (none(r[k]) ? null : +r[k]) : r => (none(r[k]) ? null : String(r[k]));
   return R.map(r => [key(r), r]).sort((a, b) => {
     const x = a[0], y = b[0]; if (none(x) || none(y)) return none(x) === none(y) ? 0 : none(x) ? 1 : -1;   // empty values always last
     return dir * (typeof x === 'number' && typeof y === 'number' ? x - y : x.localeCompare(y, undefined, { numeric: true, sensitivity: 'base' }));
@@ -277,16 +285,25 @@ API.regPrep = () => {
     if (!skip.has(String(x.FieldName).toLowerCase()) && !order.includes(x.FieldName)) order.push(x.FieldName);
   });
   RG.fb = by; RG.fcols = order.map(n => ['F:' + n, n, 'nw']);
+  const cs = rcols();
+  RG.rows = (RG.rows || []).map(r => {
+    const x = { ...r, Levels: lvTxt(r.LevelsJson), Sheet: r.PageNo ?? '', PdfPath: r.RelativePath || r.FileName || '', Received: fmtRecv(r.LastIssuedUtc), _t: r.LastIssuedUtc ? +utcDate(r.LastIssuedUtc) : 0 };
+    RG.fcols.forEach(c => { x[c[0]] = (by[r.LatestPageId] || {})[c[1]] ?? ''; });
+    x._q = cs.map(c => x[c[0]] ?? '').join(' ').toLowerCase();
+    return x;
+  });
+  RG.issues = RG.rows.reduce((n, r) => n + (+r.IssueCount || 0), 0);
 };
 const regDbN = R => { let n = 0; R.forEach(r => { for (let i = 15; i >= 1; i--) if (r['R' + i]) { n = Math.max(n, i); break; } }); return n; };
 API.paintRegDb = async () => {
   const body = $('#rdb'); if (!body) return;
   if (!RG.rows) {
-    try { [RG.rows, RG.gaps, RG.sum, RG.fl] = await Promise.all([API.req('GET', '/register'), API.req('GET', '/register/gaps'), API.req('GET', '/register/summary'), API.req('GET', '/register/fields').catch(() => [])]); API.regPrep(); }
+    try { [RG.rows, RG.gaps, RG.fl] = await Promise.all([API.req('GET', '/register'), API.req('GET', '/register/gaps'), API.req('GET', '/register/fields').catch(() => [])]); API.regPrep(); }
     catch (e) { body.innerHTML = `<tr><td style="padding:20px;color:var(--red)">The register could not be loaded: ${esc(e.message)}</td></tr>`; return; }
     if (!$('#rdb')) return;
   }
-  { const base = regBase();
+  const base = regBase();
+  {
     $('#rdtiles').innerHTML = RTILES.map(([g, fn]) => {
       const m = new Map(); regTiles(base, g).forEach(r => { const v = fn(r); m.set(v, (m.get(v) || 0) + 1); });
       if (RG.tf[g] && !m.has(RG.tf[g])) m.set(RG.tf[g], 0);
@@ -294,14 +311,14 @@ API.paintRegDb = async () => {
       return '<select class="sel' + (RG.tf[g] ? ' on' : '') + '" data-rtile="' + esc(g) + '" aria-label="' + esc(g) + '" title="' + esc(RG.tf[g] ? g + ': ' + RG.tf[g] : g) + '"><option value="">' + esc(g) + ': All</option>' +
         vals.map(([v, c]) => '<option value="' + esc(v) + '"' + (RG.tf[g] === v ? ' selected' : '') + '>' + esc(v) + ' (' + c + ')</option>').join('') + '</select>';
     }).join('') + (Object.values(RG.tf).some(Boolean) ? '<button class="btn sm" id="rdtX">Clear filters</button>' : ''); }
-  const R = regDbRows(), n = regDbN(R);
+  const R = regSort(regTiles(base)), n = regDbN(R), shown = R.slice(0, RG.lim || 500);
   const th = c => `<th class="${c[2] === 'n' ? 'n' : ''}${RG.sk === c[0] ? ' on' : ''}" data-rsort="${esc(c[0])}" title="Sort by ${esc(c[1])}">${esc(c[1])}${RG.sk === c[0] ? (RG.sd > 0 ? ' ▲' : ' ▼') : ''}</th>`;
   $('#rdh').innerHTML = `<tr><th class="n sn">#</th>${RCOLS.slice(0, 3).map(th).join('')}${Array.from({ length: n }, (_, i) => `<th class="rc">R${i + 1}</th>`).join('')}${rcols().slice(3).map(th).join('')}</tr>`;
   const td = (r, c) => `<td class="${c[2]}" ${c[0] === 'FileName' || c[0] === 'PdfPath' ? 'style="overflow-wrap:anywhere;min-width:200px"' : ''}>${esc(r[c[0]] ?? '')}</td>`;
-  $('#rdb').innerHTML = R.map((r, ri) => `<tr data-rdw="${r.DrawingId}" style="cursor:pointer" title="Show everything read from this drawing"><td class="n sn">${ri + 1}</td>${RCOLS.slice(0, 3).map(c => td(r, c)).join('')}${(() => { const pp = pageById(r.LatestPageKey), o = pp ? oldestFirst(pp) : [], L = pp && pp.revs && pp.revs.latest; return Array.from({ length: n }, (_, i) => { const x = o[i], code = x ? x.rev : r['R' + (i + 1)]; return code ? `<td class="rc ${(x ? x === L : code === r.LatestRevision) ? 'lt' : ''}" title="${esc(x ? [x.desc, x.by].filter(Boolean).join(' · ') : '')}"><b>${esc(code)}</b><span>${esc(x ? x.date : '')}</span></td>` : '<td class="rc"></td>'; }).join(''); })()}${rcols().slice(3).map(c => td(r, c)).join('')}</tr>`).join('')
+  $('#rdb').innerHTML = shown.map((r, ri) => `<tr data-rdw="${r.DrawingId}" style="cursor:pointer" title="Show everything read from this drawing"><td class="n sn">${ri + 1}</td>${RCOLS.slice(0, 3).map(c => td(r, c)).join('')}${(() => { const pp = pageById(r.LatestPageKey), o = pp ? oldestFirst(pp) : [], L = pp && pp.revs && pp.revs.latest; return Array.from({ length: n }, (_, i) => { const x = o[i], code = x ? x.rev : r['R' + (i + 1)]; return code ? `<td class="rc ${(x ? x === L : code === r.LatestRevision) ? 'lt' : ''}" title="${esc(x ? [x.desc, x.by].filter(Boolean).join(' · ') : '')}"><b>${esc(code)}</b><span>${esc(x ? x.date : '')}</span></td>` : '<td class="rc"></td>'; }).join(''); })()}${rcols().slice(3).map(c => td(r, c)).join('')}</tr>`).join('')
+    + (R.length > shown.length ? `<tr><td colspan="${rcols().length + n + 1}" style="padding:12px 16px"><button class="btn sm" id="rdMore">Show ${Math.min(500, R.length - shown.length)} more</button> <span class="sample">${shown.length} of ${R.length} shown</span></td></tr>` : '')
     || `<tr><td colspan="${rcols().length + n + 1}" style="color:var(--mute);padding:20px">${RG.rows.length ? 'No drawings match.' : 'Nothing saved yet. Accept pages in the Workspace and they are saved here.'}</td></tr>`;
-  const T = (RG.sum && RG.sum.totals) || {};
-  $('#rdbS').textContent = `${R.length} of ${RG.rows.length} drawings · ${T.Issues ?? 0} revisions received · R columns come from the revision table of the latest sheet`;
+  $('#rdbS').textContent = `${R.length} of ${RG.rows.length} drawings · ${RG.issues || 0} revisions received · R columns come from the revision table of the latest sheet`;
   const G = RG.gaps || [];
   $('#rdgap').innerHTML = G.length ? `<div class="panel" style="margin-top:14px"><h3 style="margin:0 0 6px">Gaps in sheet numbers</h3><p class="sample" style="margin:0 0 8px">Sheet numbers missing between verified drawings of the same series.</p>${G.map(g => `<div class="gap"><span class="mono">${esc([g.ProjectCode, g.DisciplineCode, g.ZoneCode, g.SeriesCode].filter(Boolean).join('-'))}</span><b>${g.MissingFrom === g.MissingTo ? 'sheet ' + g.MissingFrom : 'sheets ' + g.MissingFrom + '–' + g.MissingTo}</b></div>`).join('')}</div>` : '';
 };
@@ -358,8 +375,9 @@ API.regPopup = async (id, pageKey) => {
 };
 /* the sheet popup of the Workspace has no register layout */
 { const _op = openPage; openPage = (...a) => { mo.classList.remove('rp'); return _op(...a); }; }
-/* and closing the popup always drops it, however the sheet popup is opened next */
-new MutationObserver(() => { if (!mo.classList.contains('show')) mo.classList.remove('rp'); }).observe(mo, { attributes: true, attributeFilter: ['class'] });
+/* and closing the popup always drops it, however the sheet popup is opened next. Only when it is there: classList.remove
+   rewrites the class attribute even for a class that is absent, which would wake this observer again, for ever (the page froze). */
+new MutationObserver(() => { if (!mo.classList.contains('show') && mo.classList.contains('rp')) mo.classList.remove('rp'); }).observe(mo, { attributes: true, attributeFilter: ['class'] });
 /* the table of the Saved register as shown (also the first sheet of the all-data workbook) */
 API.regTable = R => {
   const n = regDbN(R), fc = RG.fcols || [];
@@ -466,8 +484,7 @@ API.saveRules = async () => {
     if (RU.tab === 'scales') { const r = await API.req('PUT', '/rules/scales', { value: ($('#ruScales') || {}).value || '' }); RU.data.scales = r.value; }
     else await API.req('PUT', '/rules/' + RU.tab, RU.data[RU.tab]);
     msg('Checking every page again…');
-    const r = await API.req('POST', '/rules/rerun');
-    if (RU.tab === 'checkcodes') { const cfg = await API.req('GET', '/config'); API.checks = Object.fromEntries((cfg.checks || []).map(c => [c.code, c])); }
+    const r = await API.req('POST', '/rules/rerun', undefined, false, 900000);
     RU.data = null; await API.refreshIntel();
     toast(`Rules saved. ${r.pages} page${r.pages === 1 ? '' : 's'} checked again.`);
   } catch (e) { msg(''); toast('Not saved: ' + e.message); }
@@ -475,8 +492,8 @@ API.saveRules = async () => {
 };
 API.refreshIntel = async () => {
   const list = await API.req('GET', '/pages/intel'), byId = new Map(list.map(x => [x.id, x]));
-  for (const p of S.pages) { const x = byId.get(p.id); if (x) API.apply(p, x); }
-  RG.rows = null;
+  const changed = []; for (const p of S.pages) { const x = byId.get(p.id); if (x && API.apply(p, x)) changed.push(p); }
+  API.repaintAll(changed); RG.rows = null;
 };
 
 /* ---------- measuring: correct values, search synonyms, benchmark runs (saved on the server) ---------- */
@@ -679,7 +696,7 @@ API.benchTable = acc => {
 
 /* ---------- events for the new parts ---------- */
 view.addEventListener('click', e => {
-  const t = e.target.closest('[data-regsrc],[data-rdw],[data-rsort],#rdtX,[data-rutab],[data-ruadd],[data-rudel],[data-syadd],[data-sydel],[data-bnadd],[data-bndel],#rdbX,#rdbP,#rdbA,#rdbC,#rdbR,#ruSave,#ruReload,#sySave,#syUndo,#bnSave,#bnUndo,#gtTpl,#gtClr,#gtDiff'); if (!t) return;
+  const t = e.target.closest('[data-rdw],[data-rsort],#rdtX,#rdMore,[data-rutab],[data-ruadd],[data-rudel],[data-syadd],[data-sydel],[data-bnadd],[data-bndel],#rdbX,#rdbP,#rdbA,#rdbC,#rdbR,#ruSave,#ruReload,#sySave,#syUndo,#bnSave,#bnUndo,#gtTpl,#gtClr,#gtDiff'); if (!t) return;
   const d = t.dataset;
   if (d.syadd) { SY.rows.push({ term: '', alts: '' }); render(); const i = document.querySelectorAll('[data-sy$="|term"]'); if (i.length) i[i.length - 1].focus(); return; }
   if (d.sydel != null) { SY.rows.splice(+d.sydel, 1); render(); return; }
@@ -692,10 +709,10 @@ view.addEventListener('click', e => {
   if (t.id === 'gtTpl') { API.truthTemplate(); return; }
   if (t.id === 'gtClr') { API.clearTruth(); return; }
   if (t.id === 'gtDiff') { API.truthDiffs(); return; }
-  if (d.regsrc) { RG.src = d.regsrc; if (d.regsrc === 'db') RG.rows = null; render(); return; }
   if (d.rdw) { API.regPopup(+d.rdw); return; }
   if (d.rsort) { if (RG.sk === d.rsort) RG.sd = -RG.sd; else { RG.sk = d.rsort; RG.sd = d.rsort === 'Received' || d.rsort === 'IssueCount' ? -1 : 1; } API.paintRegDb(); return; }
-  if (t.id === 'rdtX') { RG.tf = {}; API.paintRegDb(); return; }
+  if (t.id === 'rdtX') { RG.tf = {}; RG.lim = 0; API.paintRegDb(); return; }
+  if (t.id === 'rdMore') { RG.lim = (RG.lim || 500) + 500; API.paintRegDb(); return; }
   if (d.rutab) { RU.tab = d.rutab; document.querySelectorAll('#ruTabs button').forEach(b => b.classList.toggle('on', b === t)); API.paintRules(); return; }
   if (d.ruadd) { const D = RU_DEF[RU.tab], o = {}; D.cols.forEach(c => o[c[0]] = c[3] === 'bool' ? true : c[3] === 'int' ? 10 : ''); (RU.data[RU.tab] = RU.data[RU.tab] || []).push(o); API.paintRules(); return; }
   if (d.rudel != null) { RU.data[RU.tab].splice(+d.rudel, 1); API.paintRules(); return; }
@@ -709,7 +726,7 @@ view.addEventListener('click', e => {
 });
 view.addEventListener('input', e => {
   const t = e.target;
-  if (t.id === 'rdq') { RG.q = t.value; API.paintRegDb(); return; }
+  if (t.id === 'rdq') { RG.q = t.value; RG.lim = 0; clearTimeout(API.rdqT); API.rdqT = setTimeout(API.paintRegDb, 150); return; }
   if (t.id === 'ruTest') { RU.test = t.value; API.ruTest(); return; }
   if (t.dataset && t.dataset.sy) { const [i, k] = t.dataset.sy.split('|'); SY.rows[+i][k] = t.value; return; }
   if (t.dataset && t.dataset.bn) {
@@ -719,12 +736,12 @@ view.addEventListener('input', e => {
   }
   if (t.dataset && t.dataset.ru) { const [i, k] = t.dataset.ru.split('|'), c = RU_DEF[RU.tab].cols.find(x => x[0] === k); RU.data[RU.tab][+i][k] = c[3] === 'bool' ? t.checked : c[3] === 'int' ? (t.value.trim() === '' ? null : +t.value) : t.value; if (RU.tab === 'numberformats') API.ruTest(); }
 });
-view.addEventListener('change', e => { const t = e.target; if (t.id === 'gtUp') { const f = t.files && t.files[0]; t.value = ''; if (f) API.uploadTruth(f); return; } if (t.id === 'rdw') { RG.win = t.value; API.paintRegDb(); return; } if (t.dataset && t.dataset.rtile != null) { RG.tf[t.dataset.rtile] = t.value; API.paintRegDb(); return; } if (t.type === 'checkbox' && t.dataset && t.dataset.ru) { const [i, k] = t.dataset.ru.split('|'); RU.data[RU.tab][+i][k] = t.checked; } });
+view.addEventListener('change', e => { const t = e.target; if (t.id === 'gtUp') { const f = t.files && t.files[0]; t.value = ''; if (f) API.uploadTruth(f); return; } if (t.id === 'rdw') { RG.win = t.value; API.paintRegDb(); return; } if (t.dataset && t.dataset.rtile != null) { RG.tf[t.dataset.rtile] = t.value; RG.lim = 0; API.paintRegDb(); return; } if (t.type === 'checkbox' && t.dataset && t.dataset.ru) { const [i, k] = t.dataset.ru.split('|'); RU.data[RU.tab][+i][k] = t.checked; } });
 mo.addEventListener('click', e => {
   const r = e.target.closest('[data-rpshow]'); if (r) { e.stopPropagation(); API.regPopup(+mo.dataset.rpd, +r.dataset.rpshow); return; }
   if (e.target.closest('[data-rpraw]')) { e.stopPropagation(); openRaw(mo.rpPage); return; }
   const fv = e.target.closest('[data-rpf],[data-rpr]'), p = mo.rpPage;
-  if (fv && p && mo.rpV) { e.stopPropagation(); const bx = fv.dataset.rpf != null ? (p.fields[fv.dataset.rpf] || {}).box : (oldestFirst(p)[+fv.dataset.rpr] || {}).box; if (bx) mo.rpV.focus(padBox(bx, .02)); return; } const b = e.target.closest('[data-rhopen]'); if (b) { e.stopPropagation(); openPage(+b.dataset.rhopen); } });
+  if (fv && p && mo.rpV) { e.stopPropagation(); const bx = fv.dataset.rpf != null ? (p.fields[fv.dataset.rpf] || {}).box : (oldestFirst(p)[+fv.dataset.rpr] || {}).box; if (bx) mo.rpV.focus(padBox(bx, .02)); return; } });
 
 /* a re-upload replaced a stored document: drop its pages here. The server removed those not in the register; sheets in the
    register stay there (hidden from the workspace) until the new copy's sheet is accepted. */
@@ -732,9 +749,10 @@ API.dropDoc = docId => {
   const old = S.pages.filter(p => p.docId === docId); if (!old.length) return;
   const gone = new Set(old.map(p => p.id));
   for (let i = S.pages.length - 1; i >= 0; i--) if (gone.has(S.pages[i].id)) S.pages.splice(i, 1);
+  PIX.n = -1;   // the page lookup must be rebuilt: the replacing pages can bring the count back to the same number
   old.forEach(p => { API.sent.delete(p.id); API.full.delete(p.id); API.linesSent.delete(p.id); API.failed.delete(p.id); if (p.docKey) { fileRefs.delete(p.docKey); docCache.delete(p.docKey); } });
   if (gone.has(WS.sel)) { WS.sel = null; WS.shownSel = null; }
-  RG.rows = null; RG.gaps = null; RG.sum = null;
+  RG.rows = null; RG.gaps = null;
 };
 
 /* Clear the workspace: removes the pages of the batch shown (or of every batch) so a new set can be uploaded.
@@ -752,16 +770,18 @@ API.clearWorkspace = async () => {
     for (let k = 0; k < 20 && API.pending(); k++) { await API.flush(); await new Promise(r => setTimeout(r, 150)); }
     if (API.pending()) { toast('Pages are still being saved. Try again in a moment.'); return; }
   }
-  while (API.busy) await new Promise(r => setTimeout(r, 100));   // let a running save finish first
+  for (let k = 0; API.busy && k < 600; k++) await new Promise(r => setTimeout(r, 100));   // let a running save finish first (at most a minute)
+  if (API.busy) { toast('A save is still running. Try again in a moment.'); return; }
   API.busy = true;
   try {
     let res = null;
     if (API.on) { API.show('saving', 'Clearing…'); res = await API.req('POST', '/workspace/clear', { batch: all ? null : b }); }
     const gone = new Set(ps.map(p => p.id));
     for (let i = S.pages.length - 1; i >= 0; i--) if (gone.has(S.pages[i].id)) S.pages.splice(i, 1);
+  PIX.n = -1;   // the page lookup must be rebuilt: the replacing pages can bring the count back to the same number
     ps.forEach(p => { API.sent.delete(p.id); API.full.delete(p.id); API.linesSent.delete(p.id); API.failed.delete(p.id); if (p.docKey) { fileRefs.delete(p.docKey); docCache.delete(p.docKey); } });
     for (let i = S.batches.length - 1; i >= 0; i--) if (all || S.batches[i].id === b) { API.batchSent.delete(S.batches[i].id); S.batches.splice(i, 1); }
-    WS.sel = null; WS.shownSel = null; WS.batch = 'latest'; RG.rows = null; RG.gaps = null; RG.sum = null; RG.tf = {};
+    WS.sel = null; WS.shownSel = null; WS.batch = 'latest'; RG.rows = null; RG.gaps = null; RG.tf = {};
     const kept = res ? res.kept : 0;
     S.log.unshift([`Cleared ${all ? 'the workspace' : 'batch ' + b}: ${pl(n)}${kept ? `, ${pl(kept)} stay in the register` : ''}`, 'ExtractIQ', now()]);
     if (API.on) API.show('ok');

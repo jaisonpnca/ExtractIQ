@@ -45,8 +45,6 @@ rep('</style>', '''.srv{display:flex;align-items:center;gap:8px;padding:6px 12px
 .igrid{display:grid;grid-template-columns:1fr 1fr;gap:6px 12px;font-size:12.5px}
 .igrid div{display:flex;flex-direction:column;min-width:0}.igrid span{color:var(--mute);font-size:11.5px}.igrid b{font-weight:500;overflow-wrap:anywhere}
 .gap{display:flex;gap:14px;padding:5px 0;border-top:1px solid var(--line);font-size:13px}
-.mo .body>.hist{grid-column:1/-1;overflow:auto;padding:4px 8px}
-.hist table{width:100%}.hist td,.hist th{vertical-align:top}
 </style>''', 1)
 
 # server checks count in the status: Info checks never stop a page being auto-accepted

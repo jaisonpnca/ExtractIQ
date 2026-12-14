@@ -98,7 +98,8 @@ ExtractIQ/
 │  ├─ patch_2026-12-10b_register_all_data.sql
 │  ├─ patch_2026-12-14_truth_synonyms_bench.sql
 │  ├─ patch_2026-12-14b_read_committed_snapshot.sql
-│  └─ patch_2026-12-14c_register_replace_and_template.sql
+│  ├─ patch_2026-12-14c_register_replace_and_template.sql
+│  └─ patch_2026-12-14d_document_indexes.sql
 ├─ docs/ExtractIQ_Concept_Workflow.md
 └─ src/ExtractIQ.Web/
    ├─ Program.cs
@@ -110,7 +111,7 @@ ExtractIQ/
 Setup and run
 SQL Server Express, Developer or LocalDB, plus SSMS.
 New database: run db/ExtractIQ_Database.sql (F5). Check that SELECT * FROM xiq.FieldDefs; SELECT * FROM xiq.Templates; returns 11 fields and 1 template.
-Existing database from before 10 Dec: run db/patch_2026-12-10b_register_all_data.sql (it includes the earlier patch). Then run the 14 Dec patches in order: patch_2026-12-14_truth_synonyms_bench.sql, patch_2026-12-14b_read_committed_snapshot.sql (stop the app first), patch_2026-12-14c_register_replace_and_template.sql.
+Existing database from before 10 Dec: run db/patch_2026-12-10b_register_all_data.sql (it includes the earlier patch). Then run the 14 Dec patches in order: patch_2026-12-14_truth_synonyms_bench.sql, patch_2026-12-14b_read_committed_snapshot.sql (stop the app first), patch_2026-12-14c_register_replace_and_template.sql, patch_2026-12-14d_document_indexes.sql.
 Set appsettings.json:
 json
 "ConnectionStrings": { "ExtractIQ": "Server=(localdb)\\MSSQLLocalDB;Database=ExtractIQ;Trusted_Connection=True;TrustServerCertificate=True" },

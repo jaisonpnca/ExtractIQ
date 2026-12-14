@@ -125,12 +125,6 @@ td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 .qr .fn{font-weight:500;overflow-wrap:anywhere}.qr .fn small{display:block;color:var(--mute);font-weight:400}
 .bar{height:5px;background:rgba(0,0,0,.06);border-radius:999px;overflow:hidden}.bar i{display:block;height:100%;background:linear-gradient(90deg,#d6b36e,#a87f36);transition:width .3s}
 /* match */
-.mlist{border-radius:var(--r);overflow:hidden;padding:4px 0}
-.mrow{display:grid;grid-template-columns:minmax(220px,1.1fr) 70px minmax(0,2fr) auto;gap:18px;align-items:center;padding:18px 22px;border-bottom:1px solid var(--line)}.mrow:last-child{border:0}
-.mrow h3{font-size:16px;margin:8px 0 2px}.mrow .cnt{font:400 32px "Red Hat Display",Inter,system-ui,sans-serif;text-align:right}
-.thumbs{display:flex;gap:8px;overflow-x:auto;padding:2px}
-.thumbs button{flex:none;border:1px solid var(--gb);background:rgba(255,255,255,.75);border-radius:14px;padding:8px 12px;cursor:pointer;text-align:left;font-size:12px;max-width:200px;color:var(--mute)}
-.thumbs button:hover{background:#fff}.thumbs b{display:block;font:500 11.5px "JetBrains Mono",monospace;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .score{font-weight:600}
 /* viewer */
 .vbox{position:relative;border-radius:var(--r);display:flex;flex-direction:column;min-height:0;overflow:hidden}
@@ -532,8 +526,6 @@ body.still .blob{animation-play-state:paused}
 .igrid{display:grid;grid-template-columns:1fr 1fr;gap:6px 12px;font-size:12.5px}
 .igrid div{display:flex;flex-direction:column;min-width:0}.igrid span{color:var(--mute);font-size:11.5px}.igrid b{font-weight:500;overflow-wrap:anywhere}
 .gap{display:flex;gap:14px;padding:5px 0;border-top:1px solid var(--line);font-size:13px}
-.mo .body>.hist{grid-column:1/-1;overflow:auto;padding:4px 8px}
-.hist table{width:100%}.hist td,.hist th{vertical-align:top}
 </style>
 </head>
 <body>
@@ -942,6 +934,17 @@ function extract(page, ctx) {
   checks(page, ctx);
   return page;
 }
+/* pages by drawing number for the DUPLICATE check: built once per run of checks over many pages (dropped when that run ends),
+   so checking every page is no longer O(n²). The match is confirmed on the live values. */
+let dupIx = null;
+const dupIndex = pages => {
+  if (!dupIx) {
+    dupIx = new Map();
+    for (const q of pages) { const v = q.fields && q.fields['Drawing Number'] && q.fields['Drawing Number'].v; if (v) { const a = dupIx.get(v); if (a) a.push(q); else dupIx.set(v, [q]); } }
+    queueMicrotask(() => { dupIx = null; });
+  }
+  return dupIx;
+};
 function checks(page, ctx) {
   const f = page.fields, flags = [];
   if (page.quality === 'None') flags.push({ code: 'NO_TEXT', sev: 'Error', msg: 'No readable text on this page (scanned or text drawn as lines). Fill in by hand or run OCR later.' });
@@ -953,7 +956,7 @@ function checks(page, ctx) {
   const dn = f['Drawing Number'] && f['Drawing Number'].v;
   /* file name check switched off for now */
   const title = f['Title'] && f['Title'].v;
-  if (dn && ctx.allPages) { const d = ctx.allPages.find(p => p !== page && p.fields && p.fields['Drawing Number'] && p.fields['Drawing Number'].v === dn && p.fields['Title'] && p.fields['Title'].v !== title); if (d) flags.push({ code: 'DUPLICATE', sev: 'Error', field: 'Drawing Number', msg: `${dn} is also used by "${d.file}" with a different title.` }); }
+  if (dn && ctx.allPages) { const d = (dupIndex(ctx.allPages).get(dn) || []).find(p => p !== page && p.fields && p.fields['Drawing Number'] && p.fields['Drawing Number'].v === dn && p.fields['Title'] && p.fields['Title'].v !== title); if (d) flags.push({ code: 'DUPLICATE', sev: 'Error', field: 'Drawing Number', msg: `${dn} is also used by "${d.file}" with a different title.` }); }
   // project
   const job = dn ? (String(dn).match(/^(\d{4,6})-/) || [])[1] : null;
   const pr = job ? ctx.projects.filter(p => p.num === job) : [];
@@ -1087,30 +1090,13 @@ async function renderImg(p) {
   const sc = Math.min(4000 / vp1.width, 4000 / vp1.height * 0.7, 4); const vp = pg.getViewport({ scale: sc });
   const c = document.createElement('canvas'); c.width = vp.width; c.height = vp.height;
   const task = pg.render({ canvasContext: c.getContext('2d', { alpha: false }), viewport: vp }); curRender = { id: p.id, task };
-  try { await task.promise; } finally { if (curRender && curRender.task === task) curRender = null; }
+  try { await task.promise; } finally { if (curRender && curRender.task === task) curRender = null; try { pg.cleanup(); } catch (e) { } }
   const url = await toURL(c); imgCache.set(p.id, url);
   if (imgCache.size > 6) { const [k, u] = imgCache.entries().next().value; imgCache.delete(k); if (String(u).startsWith('blob:')) setTimeout(() => URL.revokeObjectURL(u), 3000); }
   return url;
 }
-async function makeThumb(p) {
-  const doc = await getDoc(p); const pg = await doc.getPage(p.pageNo); const vp1 = pg.getViewport({ scale: 1 });
-  const vp = pg.getViewport({ scale: 600 / Math.max(vp1.width, vp1.height) });
-  const c = document.createElement('canvas'); c.width = vp.width; c.height = vp.height;
-  await pg.render({ canvasContext: c.getContext('2d'), viewport: vp }).promise;
-  const url = c.toDataURL('image/jpeg', 0.75); c.width = c.height = 0; return url;
-}
-/* thumbnails are drawn only when they scroll into view, newest request first */
-const thQ = []; let thBusy = false;
-function wantThumb(p) { if (!p || p.thumb || !p.real) return; const i = thQ.indexOf(p); if (i >= 0) thQ.splice(i, 1); thQ.unshift(p); pumpThumbs(); }
-async function pumpThumbs() {
-  if (thBusy) return; thBusy = true;
-  while (thQ.length) {
-    const p = thQ.shift(); if (p.thumb) continue;
-    try { p.thumb = await makeThumb(p); } catch (e) { p.thumbErr = true; }
-    document.querySelectorAll(`img[data-th="${p.id}"]`).forEach(im => { if (p.thumb) { im.src = p.thumb; im.parentElement.classList.add('ok'); } else { const l = im.parentElement.querySelector('.ld'); if (l) l.textContent = 'Preview could not be drawn'; } });
-  }
-  thBusy = false;
-}
+
+
 
 /* raw capture: every text item with its position, font and raw PDF matrix */
 const r2 = v => Math.round(v * 100) / 100, r4 = v => Math.round(v * 1e4) / 1e4, r6 = v => Math.round(v * 1e6) / 1e6;
@@ -1436,7 +1422,7 @@ const WS = { sel: null, filter: 'all', tf: 'all', batch: 'latest', q: '', sort: 
 const FIL = [['all', 'All'], ['NeedsReview', 'Needs review'], ['Auto', 'Auto-accepted'], ['Verified', 'Verified']];
 const TFIL = [['all', 'All'], ['matched', 'Matched'], ['sug', 'Suggested'], ['none', 'No template'], ['notext', 'No text']];
 const tKey = p => p.quality === 'None' ? 'notext' : p.tplId ? (p.score >= .8 ? 'matched' : 'sug') : 'none';
-const PIX = { n: -1, m: new Map() }; const pageById = id => { if (PIX.n !== S.pages.length) { PIX.m = new Map(S.pages.map(p => [p.id, p])); PIX.n = S.pages.length; } return PIX.m.get(id); };
+const PIX = { n: -1, m: new Map() }; const pageById = id => { if (PIX.n !== S.pages.length) { PIX.m = new Map(S.pages.map(p => [p.id, p])); PIX.n = S.pages.length; } let p = PIX.m.get(id); if (!p && !PIX.fresh) { PIX.m = new Map(S.pages.map(q => [q.id, q])); PIX.n = S.pages.length; PIX.fresh = true; queueMicrotask(() => { PIX.fresh = false; }); p = PIX.m.get(id); } return p; };   /* a miss rebuilds once per pass: a re-upload can remove and add the same number of pages */
 const curBatch = () => { if (WS.batch !== 'latest') return WS.batch; for (let i = S.batches.length - 1; i >= 0; i--) if (S.pages.some(p => p.batch === S.batches[i].id)) return S.batches[i].id; return 'all'; };
 const batchPages = () => { const b = curBatch(); return S.pages.filter(p => b === 'all' || p.batch === b); };
 const fOk = (p, f) => f === 'all' || p.status === f;
@@ -1481,7 +1467,6 @@ function attention(p) {
   return { rank: out[0].rank, sev: out[0].sev, note: out[0].note + (out.length > 1 ? ` +${out.length - 1}` : ''), items: out };
 }
 const flagsHTML = p => { const A = attention(p); if (!A.items.length) return A.sev === 'ok' && p.status !== 'Verified' ? '<div class="chk ok"><b>Nothing to check</b><span>All values were read with good confidence and every check passed.</span></div>' : ''; return `<div class="chk"><div class="chh">What to check</div>${A.items.map(i => `<div class="chi ${i.sev}"><b>${esc(i.note)}</b><span>${esc(i.detail || '')}</span></div>`).join('')}</div>`; };
-const flagsHTML_old = p => (p.flags || []).map(f => `<div class="flag ${f.sev === 'Error' ? 'p-err' : 'p-warn'}">${esc(f.msg)}</div>`).join('');
 
 V.upload = () => {
   return `<div class="wrap full"><div class="uhead2"><div class="uh-t"><h1>ExtractIQ</h1><p>Workspace · upload, match and review in one place</p></div><div id="upst" class="uh-s"></div>
@@ -1517,7 +1502,6 @@ function paintChips() {
   $('#wP').innerHTML = `<div class="row" style="justify-content:space-between"><span><b>${ve}</b> of ${all.length} verified</span><span>${nr} to review</span></div><div class="stk"><i style="width:${ve / Math.max(1, all.length) * 100}%;background:#151515"></i><i style="width:${au / Math.max(1, all.length) * 100}%;background:#d6b36e"></i><i style="width:${nr / Math.max(1, all.length) * 100}%;background:#e08a4a"></i></div>`;
   const a = $('#wAccAll'); if (a) { const n = bp.filter(p => p.status === 'Auto' && tOk(p, WS.tf)).length; a.textContent = n ? `Accept ${n} auto-accepted` : 'Nothing auto-accepted'; a.disabled = !n; }
 }
-const rowNote_old = p => p.quality === 'None' ? 'No text layer' : p.status === 'Verified' ? 'Verified' : p.status === 'Auto' ? 'Auto-accepted · ' + Math.round(p.minConf * 100) + '%' : Math.round(p.minConf * 100) + '% · ' + (p.flags && p.flags.length ? p.flags[0].code.toLowerCase().replace('_', ' ') : 'low confidence');
 const rowDot = p => p.status === 'Verified' ? 'var(--ok)' : p.quality === 'None' ? 'var(--red)' : confCol(p.minConf);
 function itemHTML(p) {
   const A = attention(p), pct = p.quality === 'None' ? '—' : Math.round(p.minConf * 100) + '%';
@@ -1548,7 +1532,6 @@ function groupHead(g) {
   }
   return `<div class="wg ${col ? 'col' : ''}" data-gtog="${esc(g.key)}"><div class="gh">${tag}<span class="gt">${title}</span><b class="gn">${g.ps.length}</b><svg class="chev" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"/></svg></div>${acts && !col ? `<div class="row ga">${acts}</div>` : ''}</div>`;
 }
-function hookThumbs() { }
 function rebuildList() {
   const el = $('#wlist'); if (!el) return; const ps = wsSorted();
   if (!ps.length) { el.innerHTML = `<div class="empty-ws">${UP.running && curBatch() === UP.bid ? 'Reading the first files…' : !S.pages.length ? 'No drawings yet.<br>Drop PDFs anywhere or use Choose files.' : 'No pages match these filters. <a href="#" data-fclr="1">Clear filters</a>'}</div>`; return; }
@@ -1910,20 +1893,6 @@ async function importTemplates(input) {
   S.log.unshift([`Imported ${added + updated} templates`, 'You', now()]);
   render(); badges(); toast(`${added} added, ${updated} updated${srcRead ? `, ${srcRead} source PDF${srcRead > 1 ? 's' : ''} loaded` : ''}${bad ? `, ${bad} skipped` : ''}${legacy ? `, ${legacy} other files ignored` : ''}`);
 }
-V.match = () => {
-  const P = S.pages.filter(p => p.status !== 'Verified');
-  const groups = [];
-  for (const t of S.templates) { const ps = P.filter(p => p.tplId === t.id); if (!ps.length) continue; const auto = ps.filter(p => p.score >= .8), sug = ps.filter(p => p.score < .8); if (auto.length) groups.push({ k: 'auto', t, ps: auto }); if (sug.length) groups.push({ k: 'sug', t, ps: sug }); }
-  const none = P.filter(p => !p.tplId && p.quality !== 'None'), nt = P.filter(p => p.quality === 'None');
-  if (none.length) groups.push({ k: 'none', ps: none }); if (nt.length) groups.push({ k: 'notext', ps: nt });
-  const avg = ps => (ps.reduce((a, p) => a + p.score, 0) / ps.length).toFixed(2);
-  const row = g => `<div class="mrow"><div>${g.k === 'auto' ? pill('p-ok', 'Matched') : g.k === 'sug' ? pill('p-warn', 'Suggested') : g.k === 'none' ? pill('p-err', 'No template') : pill('p-err', 'No text layer')}<h3>${g.t ? esc(g.t.name) + ' v' + g.t.ver : g.k === 'none' ? 'Read by labels only' : 'Scanned or text drawn as lines'}</h3><span class="sample">${g.t ? `Score ${avg(g.ps)} · ${g.k === 'sug' ? 'some anchors missing' : 'all anchors found'}` : g.k === 'none' ? 'Create a template to make it exact' : 'Fill in by hand, or OCR later'}</span></div><div class="cnt">${g.ps.length}</div>
-    <div class="thumbs">${g.ps.slice(0, 14).map(p => `<button data-open="${p.id}"><b>${esc(val(p, 'Drawing Number') || p.file)}</b>${esc(String(val(p, 'Title')).slice(0, 34) || p.file.slice(0, 34))}</button>`).join('')}</div>
-    <div class="row">${g.k === 'auto' ? `<button class="btn sm pri" data-acc="${g.ps.map(p => p.id).join(',')}">Review</button><button class="btn sm" data-edit="${g.t.id}">Edit template</button>` : g.k === 'sug' ? `<button class="btn sm pri" data-acc="${g.ps.map(p => p.id).join(',')}">Accept</button><button class="btn sm" data-custom="${g.ps[0].id}" data-t="${g.t.id}">Customise</button><button class="btn sm" data-choose="${g.ps.map(p => p.id).join(',')}">Choose</button>` : g.k === 'none' ? `<button class="btn sm gold" data-create="${g.ps[0].id}">Create template</button><button class="btn sm" data-choose="${g.ps.map(p => p.id).join(',')}">Choose</button>` : `<a class="btn sm" href="#review">Fill in by hand</a>`}</div></div>`;
-  return `<div class="wrap"><div class="vh"><div><h1>Match</h1><p>Pages grouped by the template that fits them. Accept a group, choose another template, or create one from a page.</p></div><a class="btn" href="#templates">All templates</a></div>
-  ${groups.length ? `<div class="mlist">${groups.map(row).join('')}</div>` : '<div class="empty">All pages are verified. Upload more PDFs to match them.</div>'}</div>`;
-};
-
 /* designer */
 let D = null;
 let drafting = false;
@@ -2069,42 +2038,6 @@ function bindDesigner() {
 }
 addEventListener('keydown', e => { if (D && D.keys) D.keys(e); });
 function ensureField(n, mode) { if (!fd(n)) S.fieldDefs.push({ name: n, type: 'Text', mode: mode || 'Join', syn: n }); }
-
-/* review */
-let RI = 0;
-const rq = () => needRev().sort((a, b) => (a.quality === 'None' ? 2 : a.minConf) - (b.quality === 'None' ? 2 : b.minConf));
-V.review = () => {
-  const Q = rq(), autos = scope().filter(p => p.status === 'Auto');
-  if (!Q.length) return `<div class="vh"><div><h1>Nothing needs review</h1><p>${autos.length} auto-accepted pages can be approved in one go.</p></div><div class="row">${autos.length ? `<button class="btn pri" id="apAll">Approve ${autos.length} auto-accepted</button>` : ''}<a class="btn" href="#register">Open register</a></div></div>`;
-  RI = Math.min(RI, Q.length - 1); const p = Q[RI];
-  const flagFor = k => p.flags.find(f => f.field === k);
-  return `<div class="vh" style="margin-bottom:16px"><div><h1>Review</h1><p>${Q.length} page${Q.length === 1 ? '' : 's'} need a check, lowest confidence first. Hover a field to see where it was read.</p></div><div class="row"><button class="btn" id="apAll" ${autos.length ? '' : 'disabled'}>Approve ${autos.length} auto-accepted</button></div></div>
-  <div class="rv3"><div class="rqv">${Q.slice(0, 200).map((x, i) => `<button class="${i === RI ? 'on' : ''}" data-ri="${i}"><b>${esc(val(x, 'Drawing Number') || x.file)}</b><span><span class="cd" style="background:${confCol(x.minConf)}"></span>${x.quality === 'None' ? 'No text' : Math.round(x.minConf * 100) + '% · ' + esc(x.flags.length ? x.flags[0].code.toLowerCase().replace('_', ' ') : 'low confidence')}</span></button>`).join('')}</div>
-  ${viewerHTML(p, { id: 'rvb' })}
-  <div class="side"><div class="row" style="justify-content:space-between;margin-bottom:8px"><div><h3>${p.projId ? esc(pj(p.projId).num + ' · ' + pj(p.projId).name) : '<span style="color:var(--red)">No project</span>'}</h3><p class="sub" style="margin:0">${p.tplId ? 'Template ' + esc(tplName(p.tplId)) + ' · score ' + p.score.toFixed(2) : p.method === 'Pairing' ? 'No template: read by label → value' : 'No text layer'}</p></div>${stPill(p)}</div>${p.quality !== 'None' ? `<button class="btn sm" data-fixt="${p.id}" style="align-self:flex-start;margin-bottom:10px">${p.tplId ? 'Adjust template boxes' : 'Create template from this page'}</button>` : ''}<button class="btn sm" data-rawp="${p.id}" style="align-self:flex-start;margin-bottom:10px">Raw data &amp; locations</button>
-  ${p.flags.map(f => `<div class="flag ${f.sev === 'Error' ? 'p-err' : 'p-warn'}">${esc(f.msg)}</div>`).join('')}
-  ${!p.projId ? `<div class="fld"><label for="rproj">Project</label><select class="sel" id="rproj"><option value="">Choose a project…</option>${S.projects.map(x => `<option value="${x.id}">${esc(x.num + ' · ' + x.name)}</option>`).join('')}</select></div>` : ''}
-  ${Object.entries(p.fields).filter(([k, f]) => f.v && String(f.v).length || f.req || fd(k)?.req).map(([k, f], i) => { const fl = flagFor(k), v = Array.isArray(f.v) ? f.v.join('\n') : f.v;
-    return `<div class="fld ${fl ? (fl.sev === 'Error' ? 'f-err' : 'f-warn') : ''}" data-fk="${esc(k)}"><label for="rf${i}"><span>${esc(k)}</span><span>${f.src === 'Manual' ? 'Edited' : f.src === 'BoxS' ? 'Box (suggested)' : f.src === 'None' ? 'Not found' : esc(f.src)} · ${Math.round(f.conf * 100)}%</span></label>${f.mode === 'List' || String(v).includes('\n') ? `<textarea id="rf${i}" rows="2" data-k="${esc(k)}">${esc(v)}</textarea>` : `<input id="rf${i}" data-k="${esc(k)}" value="${esc(v)}">`}<div class="cb"><i style="width:${f.conf * 100}%;background:${confCol(f.conf)}"></i></div></div>`; }).join('')}
-  <div class="row" style="margin-top:14px"><button class="btn pri" id="ver" style="flex:1">Verify and next</button><button class="btn" id="skip">Skip</button></div><div class="kh"><kbd>Enter</kbd> verify · <kbd>J</kbd> next · <kbd>K</kbd> previous</div></div></div>`;
-};
-function bindReview() {
-  const Q = rq(); if (!Q.length) return; const p = Q[RI];
-  const hot = { k: null };
-  const boxes = () => Object.entries(p.fields).filter(([, f]) => f.box && (f.v && String(f.v).length)).map(([k, f], i) => ({ box: f.box, name: k, c: COLORS[i % COLORS.length], flag: p.flags.some(x => x.field === k), sel: hot.k === k }));
-  const V1 = mountViewer($('#rvb'), p, { boxes, start: 'tb' });
-  document.querySelectorAll('.fld[data-fk]').forEach(el => { el.onmouseenter = () => { hot.k = el.dataset.fk; V1.paint(); }; el.onmouseleave = () => { hot.k = null; V1.paint(); }; });
-  document.querySelectorAll('[data-k]').forEach(el => el.addEventListener('focus', () => { hot.k = el.dataset.k; V1.paint(); }));
-}
-function verifyCur() {
-  const Q = rq(); const p = Q[RI]; if (!p) return;
-  const prev = JSON.parse(JSON.stringify({ f: p.fields, s: p.status, pr: p.projId }));
-  document.querySelectorAll('[data-k]').forEach(el => { const k = el.dataset.k, f = p.fields[k], nv = f.mode === 'List' ? el.value.split('\n').map(s => s.trim()).filter(Boolean) : el.value.trim(); const ov = Array.isArray(f.v) ? f.v.join('\n') : f.v; if ((Array.isArray(nv) ? nv.join('\n') : nv) !== ov) { f.v = nv; f.src = 'Manual'; f.conf = 1; } });
-  const sel = $('#rproj'); if (sel && sel.value) p.projId = +sel.value;
-  p.status = 'Verified'; ENG.checks(p, CTX()); p.status = 'Verified'; if (sel && sel.value) p.projId = +sel.value;
-  S.log.unshift([`Verified ${val(p, 'Drawing Number') || p.file}`, 'You', now()]);
-  render(); badges(); toast(`${val(p, 'Drawing Number') || p.file} verified`, () => { p.fields = prev.f; p.status = prev.s; p.projId = prev.pr; });
-}
 
 /* register */
 let RF = { q: '', st: '', fmt: '{Drawing Number} - {Title}', ren: false };
@@ -2435,11 +2368,11 @@ function render() {
   if (!V[v]) v = 'dashboard';
   document.querySelectorAll('.nav').forEach(n => n.classList.toggle('on', n.dataset.v === v || (v === 'designer' && n.dataset.v === 'templates')));
   view.classList.toggle('tight', v === 'designer'); view.innerHTML = V[v](); view.scrollTop = 0; badges();
-  if (v === 'upload') bindUpload(); if (v === 'dashboard') countUp(view); if (v === 'designer') bindDesigner(); if (v === 'review') bindReview(); if (v === 'register') paintReg(); if (v === 'search') runSearch();
+  if (v === 'upload') bindUpload(); if (v === 'dashboard') countUp(view); if (v === 'designer') bindDesigner(); if (v === 'register') paintReg(); if (v === 'search') runSearch();
 }
 addEventListener('hashchange', render);
 view.addEventListener('click', e => {
-  const t = e.target.closest('[data-open],[data-acc],[data-edit],[data-custom],[data-choose],[data-create],[data-ri],[data-dup],[data-act],[data-tdel],[data-rt],[data-tab],[data-fixt],[data-wi],[data-f],[data-fclr],[data-gtog],[data-revadd],[data-revdel],[data-revre],button,#pickF,#pickD');
+  const t = e.target.closest('[data-open],[data-edit],[data-custom],[data-choose],[data-create],[data-dup],[data-act],[data-tdel],[data-rt],[data-tab],[data-fixt],[data-wi],[data-f],[data-fclr],[data-gtog],[data-revadd],[data-revdel],[data-revre],button,#pickF,#pickD');
   if (!t) return; const d = t.dataset;
   if (d.open) { openPage(+d.open, !!d.hit, !!d.raw); return; }
   if (d.wi) { selectPage(+d.wi, false); return; }
@@ -2448,7 +2381,7 @@ view.addEventListener('click', e => {
   if (d.fclr) { e.preventDefault(); WS.filter = 'all'; WS.tf = 'all'; WS.q = ''; const q = $('#wQ'); if (q) q.value = ''; paintChips(); rebuildList(); selectPage(WS.sel || (wsPages()[0] || {}).id || null); return; }
   if (d.tf) { WS.tf = d.tf; paintChips(); rebuildList(); const ps = wsPages(); selectPage(ps.some(p => p.id === WS.sel) ? WS.sel : (ps[0] ? ps[0].id : null)); return; }
   if (d.gtog != null) { if (WS.col[d.gtog]) delete WS.col[d.gtog]; else WS.col[d.gtog] = 1; rebuildList(); const it = document.querySelector(`[data-wi="${WS.sel}"]`); if (it) it.classList.add('on'); return; }
-  if (d.gacc) { const ids = d.gacc.split(',').map(Number); acceptAuto(S.pages.filter(p => ids.includes(p.id))); return; }
+  if (d.gacc) { const ids = d.gacc.split(',').map(Number); const want = new Set(ids); acceptAuto(S.pages.filter(p => want.has(p.id))); return; }
   if (d.guse) { const [tid, ids] = d.guse.split('|'), L2 = ids.split(',').map(Number); S.pages.filter(p => L2.includes(p.id)).forEach(p => { p.forceTpl = +tid; p.status = null; ENG.extract(p, CTX()); }); S.pages.forEach(p => ENG.checks(p, CTX())); render(); toast(`${L2.length} pages read with ${tplName(+tid)}`); return; }
   if (d.f) { e.preventDefault(); if (d.fb && curBatch() !== d.fb) { WS.batch = d.fb; WS.filter = d.f; WS.sel = null; render(); return; } WS.filter = d.f; paintChips(); rebuildList(); const ps = wsPages(); selectPage(ps.some(p => p.id === WS.sel) ? WS.sel : (ps[0] ? ps[0].id : null)); return; }
   if (d.rawp) { openRaw(pageById(+d.rawp)); return; }
@@ -2459,13 +2392,11 @@ view.addEventListener('click', e => {
   if (d.revdel != null) { const p = pageById(WS.sel); const i = +d.revdel, r = p.revs.rows.splice(i, 1)[0]; revChanged(p); paintData(); toast(`Revision ${r.rev || ''} removed`, () => { p.revs.rows.splice(i, 0, r); ENG.revFinish(p.revs); ENG.applyRevs(p, 'Manual'); ENG.checks(p, CTX()); }); return; }
   if (d.revre) { const p = pageById(WS.sel); p.revsManual = false; p.revs = null; const st = p.status; ENG.extract(p, CTX()); if (st === 'Verified') p.status = 'Verified'; paintPreview(); paintData(); updateItem(p); paintChips(); badges(); toast(p.revs && p.revs.rows.length ? `${p.revs.rows.length} revision rows read` : 'No revision table found on this page'); return; }
   if (d.exp) { exportTemplates(S.templates.filter(x => x.id === +d.exp)); return; }
-  if (d.acc) { const ids = d.acc.split(',').map(Number); S.pages.filter(p => ids.includes(p.id)).forEach(p => { p.forceTpl = p.tplId; }); location.hash = 'review'; return; }
   if (d.edit) { const t0 = S.templates.find(x => x.id === +d.edit); if (!S.pages.some(x => x.quality !== 'None')) { toast('Upload a PDF first: template boxes are edited on a real sheet'); return; } const p = srcPage(t0) || S.pages.find(x => x.tplId === t0.id) || S.pages.find(x => Math.abs(x.wMm - t0.wMm) < 6) || S.pages[0]; openDesigner(p.id, t0.id); return; }
   if (d.custom) { openDesigner(+d.custom, +d.t); return; }
   if (d.create) { openDesigner(+d.create, null); return; }
   if (d.fixt) { const pp = S.pages.find(x => x.id === +d.fixt); openDesigner(pp.id, pp.tplId || null); return; }
   if (d.choose) { chooseTpl(d.choose.split(',').map(Number)); return; }
-  if (d.ri) { RI = +d.ri; render(); return; }
   if (d.dup) { const t0 = S.templates.find(x => x.id === +d.dup); const c = JSON.parse(JSON.stringify(t0)); c.id = uid(); c.ver = 1; c.name += ' copy'; S.templates.push(c); render(); toast('Duplicated ' + t0.name); return; }
   if (d.tdel) { deleteTemplate(+d.tdel); return; }
   if (d.act) { const t0 = S.templates.find(x => x.id === +d.act); t0.active = !t0.active; S.pages.forEach(p => p.status !== 'Verified' && ENG.extract(p, CTX())); render(); return; }
@@ -2473,7 +2404,6 @@ view.addEventListener('click', e => {
   if (d.tab) { e.preventDefault(); ST = d.tab; render(); return; }
   const id = t.id;
   if (id === 'pickF') { e.preventDefault(); $('#fi').click(); } if (id === 'pickD') { e.preventDefault(); $('#fd').click(); }
-  if (id === 'ver') verifyCur(); if (id === 'skip') { RI++; render(); }
   if (id === 'apAll') { const a = scope().filter(p => p.status === 'Auto'); a.forEach(p => p.status = 'Verified'); S.log.unshift([`Approved ${a.length} auto-accepted pages`, 'You', now()]); render(); toast(`${a.length} pages approved`, () => a.forEach(p => p.status = 'Auto')); }
   if (id === 'ren') { RF.ren = !RF.ren; render(); }
   if (id === 'exD') exportDB();
@@ -2488,14 +2418,12 @@ view.addEventListener('click', e => {
   if (id === 'wRaw') openRaw(pageById(WS.sel));
   if (id === 'wCell') { const p = pageById(WS.sel); t.disabled = true; t.textContent = 'Reading lines…'; cellsFor(p).then(res => { const n = applyCells(p, res); if (WS.sel === p.id) { paintPreview(); paintData(); } updateItem(p); paintChips(); badges(); toast(n ? `${n} values read from the cells their labels sit in` : 'No labelled cells found. Check the field labels in Settings.'); }, e => { toast('Could not read the lines: ' + e.message); if (WS.sel === p.id) paintData(); }); }
   if (id === 'wDes') { const p = pageById(WS.sel); openDesigner(p.id, p.tplId || null); }
-  if (id === 'wRev') { const p = pageById(WS.sel); RI = Math.max(0, rq().indexOf(p)); location.hash = 'review'; }
   if (id === 'wPrev') moveSel(-1); if (id === 'wNext') moveSel(1); if (id === 'wNR') nextReview();
   if (id === 'wAccAll') acceptAuto(batchPages().filter(qOk));
   if (id === 'wAccAll2') acceptAuto(S.pages.filter(p => p.batch === UP.bid));
   if (id === 'wClr') API.clearWorkspace();
   if (id === 'wMid') API.toggleMid(t);
   if (id === 'wDlB') { const b = curBatch(); dlPages(batchPages(), `ExtractIQ_${b === 'all' ? 'all_batches' : b}_${stamp()}.jsonl`); }
-  if (id === 'wBig') { WS.big = !WS.big; $('#ws').classList.toggle('big', WS.big); t.textContent = WS.big ? '−' : '+'; t.title = WS.big ? 'Smaller thumbnails' : 'Bigger thumbnails'; }
   if (id === 'cpx' || id === 'cpj') { const R = regRows(); const txt = id === 'cpx' ? [COLS.concat(['Revisions', 'Latest revision date', 'Revision history', 'Project', 'File', 'Page', 'Status']).join('\t'), ...R.map(p => COLS.map(c => val(p, c)).concat([p.revs ? p.revs.rows.length : 0, p.revs && p.revs.latest ? p.revs.latest.date : '', p.revs ? p.revs.value.join(' ; ') : '', p.projId ? pj(p.projId).num : '', p.file, p.pageNo, p.status]).join('\t'))].join('\n') : JSON.stringify(R.map(p => ({ file: p.file, page: p.pageNo, project: p.projId ? pj(p.projId).num : null, status: p.status, fields: Object.fromEntries(Object.entries(p.fields).map(([k, f]) => [k, f.v])), revisions: p.revs ? p.revs.rows.map(r => ({ rev: r.rev, description: r.desc, date: r.date, by: r.by, latest: r === p.revs.latest })) : [] })), null, 2); navigator.clipboard?.writeText(txt).then(() => toast(`${R.length} rows copied`), () => toast('The browser blocked copying')); }
   if (id === 'sgo') { SQ.q = $('#sq').value; SQ.terms = null; runSearch(); }
   if (id === 'newT' || id === 'newT2') { const p = S.pages.find(x => x.id === WS.sel && x.quality !== 'None') || S.pages.find(x => !x.tplId && x.quality !== 'None') || S.pages.find(x => x.quality !== 'None'); if (!p) { toast('Upload a PDF first, then draw the template on it'); location.hash = 'upload'; return; } openDesigner(p.id, null); }
@@ -2542,17 +2470,13 @@ addEventListener('keydown', e => {
     if (e.key === '/') { e.preventDefault(); const q = $('#wQ'); if (q) q.focus(); }
     return;
   }
-  if (location.hash !== '#review') return; const tag = document.activeElement.tagName;
-  if (e.key === 'Enter' && tag !== 'TEXTAREA' && !e.shiftKey) { e.preventDefault(); verifyCur(); }
-  if (/INPUT|TEXTAREA|SELECT/.test(tag)) return;
-  if (e.key === 'j') { RI++; render(); } if (e.key === 'k') { RI = Math.max(0, RI - 1); render(); }
 });
 
 function chooseTpl(ids) {
   const box = document.createElement('div'); box.className = 'mo show';
   box.innerHTML = `<div class="panel" style="width:min(440px,100%);display:grid;gap:10px"><h3>Choose a template for ${ids.length} page${ids.length > 1 ? 's' : ''}</h3>${S.templates.map(t => `<button class="btn" data-pick="${t.id}" style="justify-content:space-between">${esc(t.name)} v${t.ver}<span class="sample">${t.wMm}×${t.hMm}</span></button>`).join('')}<button class="btn" data-pick="0">Cancel</button></div>`;
   document.body.appendChild(box);
-  box.onclick = e => { const b = e.target.closest('[data-pick]'); if (!b && e.target !== box) return; box.remove(); if (!b || b.dataset.pick === '0') return; const tid = +b.dataset.pick; S.pages.filter(p => ids.includes(p.id)).forEach(p => { p.forceTpl = tid; ENG.extract(p, CTX()); }); S.pages.forEach(p => ENG.checks(p, CTX())); render(); toast(`${ids.length} pages read with ${tplName(tid)}`); };
+  box.onclick = e => { const b = e.target.closest('[data-pick]'); if (!b && e.target !== box) return; box.remove(); if (!b || b.dataset.pick === '0') return; const tid = +b.dataset.pick; const want = new Set(ids); S.pages.filter(p => want.has(p.id)).forEach(p => { p.forceTpl = tid; ENG.extract(p, CTX()); }); S.pages.forEach(p => ENG.checks(p, CTX())); render(); toast(`${ids.length} pages read with ${tplName(tid)}`); };
 }
 function importLegacy(j) {
   try {
@@ -2590,11 +2514,18 @@ const API = {
   tplSent: new Map(), fdSent: '', rvSent: '', batchSent: new Map(),
   dup: [], rep: [], checks: {}
 };
-const RG = { src: 'pages', rows: null, gaps: null, sum: null, q: '', win: '', tf: {}, sk: 'Received', sd: -1 };
+const RG = { rows: null, gaps: null, sum: null, q: '', win: '', tf: {}, sk: 'Received', sd: -1 };
 const RU = { tab: 'numberformats', data: null, busy: false, test: '' };
 
-API.req = async (method, path, body, isForm) => {
-  const o = { method, headers: {} };
+/* every request has a time limit (longer ones pass ms): a stalled server must not leave API.busy set for ever, which would stop autosave */
+API.req = async (method, path, body, isForm, ms) => {
+  const ac = new AbortController(), tm = setTimeout(() => ac.abort(), ms || (method === 'GET' && path.startsWith('/pages') ? 600000 : 120000));
+  try { return await API.reqCore(method, path, body, isForm, ac.signal); }
+  catch (e) { if (e && e.name === 'AbortError') throw new Error('the local server did not answer in time'); throw e; }
+  finally { clearTimeout(tm); }
+};
+API.reqCore = async (method, path, body, isForm, signal) => {
+  const o = { method, headers: {}, signal };
   if (body !== undefined) {
     if (isForm) o.body = body;
     else { o.headers['Content-Type'] = 'application/json'; o.body = JSON.stringify(body, (k, v) => k === '_k' ? undefined : v); }
@@ -2606,7 +2537,6 @@ API.req = async (method, path, body, isForm) => {
 };
 
 API.show = (st, msg) => {
-  API.st = st;
   const L = { ok: 'Saved on the local server', saving: 'Saving…', off: 'Not connected: nothing is saved', err: 'Not saved: retrying', load: 'Loading from the local server…' };
   const el = document.getElementById('srv'); if (!el) return;
   el.className = 'srv ' + st; el.title = msg || L[st];
@@ -2656,7 +2586,6 @@ API.boot = async () => {
     S.templates.splice(0, S.templates.length, ...cfg.templates);
     Object.assign(S.revCfg, cfg.revCfg);
     S.batches.splice(0, S.batches.length, ...cfg.batches);
-    API.checks = Object.fromEntries((cfg.checks || []).map(c => [c.code, c]));
     seq = Math.max(seq, cfg.nextId || 1);
     API.batchFloor = cfg.maxBatchNo || 0;
     S.templates.forEach(t => API.tplSent.set(t.id, JSON.stringify(t)));
@@ -2666,7 +2595,7 @@ API.boot = async () => {
     for (const x of list) { const p = API.hydrate(x); if (p) S.pages.push(p); }
     API.mapTruth();
     S.pages.forEach(p => API.sent.set(p.id, API.sig(p)));
-    seq = Math.max(seq, ...S.pages.map(p => p.id + 1), ...S.templates.map(t => (+t.id || 0) + 1));
+    seq = S.pages.reduce((m, p) => Math.max(m, p.id + 1), S.templates.reduce((m, t) => Math.max(m, (+t.id || 0) + 1), seq));
     S.log.unshift([`Loaded ${S.pages.length} page${S.pages.length === 1 ? '' : 's'} and ${S.templates.length} template${S.templates.length === 1 ? '' : 's'} from the local server`, 'ExtractIQ', now()]);
     API.show('ok');
   } catch (e) {
@@ -2693,6 +2622,7 @@ API.flush = async () => {
     for (const id of [...API.tplSent.keys()]) if (!S.templates.some(t => t.id === id)) { API.show('saving'); await API.req('DELETE', '/templates/' + id).catch(e => { if (!/not found|404/i.test(String(e && e.message))) throw e; }); API.tplSent.delete(id); }   // deleted in the app
     if (API.measureOn) { const s = JSON.stringify(S.synonyms); if (s !== API.synSent) { await API.req('PUT', '/synonyms', API.synRows(S.synonyms)); API.synSent = s; } }   // e.g. synonyms merged by a template import
 
+    const changed = [];
     const todo = S.pages.filter(p => { if (!p.docId) return false; const s = API.sig(p); return (API.sent.get(p.id) !== s && API.failed.get(p.id) !== s) || (p.cellLines && !API.linesSent.has(p.id)); });
     let i = 0;
     while (i < todo.length) {
@@ -2713,8 +2643,9 @@ API.flush = async () => {
         API.failed.delete(c.p.id); API.sent.set(c.p.id, c.sig);
         if (c.full) API.full.add(c.p.id);
         if (c.pl.cellLines) API.linesSent.add(c.p.id);
-        API.apply(c.p, r);
+        if (API.apply(c.p, r)) changed.push(c.p);
       }
+      API.repaintAll(changed); changed.length = 0;
     }
     if (todo.length) { RG.rows = null; if (location.hash === '#register' && API.on) API.paintRegDb(); }
     API.show(err ? 'err' : 'ok', err ? 'Some pages were not saved: ' + err : undefined);
@@ -2724,18 +2655,20 @@ API.flush = async () => {
 };
 
 /* the server's checks and drawing info come back with every save */
+/* the server's checks and drawing info come back with every save; true when something changed (the caller repaints once) */
 API.apply = (p, r) => {
   const before = JSON.stringify([p.sflags || [], p.intel || null, !!p.inReg]);
   p.sflags = r.sflags || []; p.intel = r.intel || null; p.inReg = !!r.inRegister;
-  if (before === JSON.stringify([p.sflags, p.intel, p.inReg])) return;
+  if (before === JSON.stringify([p.sflags, p.intel, p.inReg])) return false;
   if (p.status !== 'Verified') ENG.checks(p, CTX());
-  API.repaint(p);
+  return true;
 };
-API.repaint = p => {
+API.repaintAll = ps => {
+  if (!ps.length) return;
   badges();
   if (!$('#ws')) return;
-  updateItem(p); paintChips();
-  if (WS.sel === p.id && !($('#wsd') && $('#wsd').contains(document.activeElement))) paintData();
+  ps.forEach(p => updateItem(p)); paintChips();
+  if (ps.some(p => p.id === WS.sel) && !($('#wsd') && $('#wsd').contains(document.activeElement))) paintData();
 };
 
 API.uploadDoc = (f, bid) => {
@@ -2816,7 +2749,7 @@ API.intelHTML = p => {
   const _p = paintReg;
   paintReg = () => API.on ? API.paintRegDb() : _p();
 }
-API.regDbHTML = tog => `<div class="wrap full"><div class="vh"><div><h1>Register</h1><p>Saved on the local server: one row per drawing with its latest revision. Each sheet of a multi-sheet PDF is its own drawing, saved with all its data and the path of the PDF (the PDF itself is not stored). Clearing the workspace does not touch this register. Every revision received is kept. Use the filters to narrow it, a column heading to sort, and click a drawing to see everything read from it.</p></div><div class="row">${tog}<div class="seg xp"><span>Export</span><button id="rdbX">Excel</button><button id="rdbP">PDF</button><button id="rdbC">CSV</button><button id="rdbA" title="Register, PDF details, every word and its position, fields, revisions, templates: one workbook">All data</button></div><button class="btn sm" id="rdbR">Refresh</button></div></div>
+API.regDbHTML = tog => `<div class="wrap full"><div class="vh"><div><h1>Register</h1></div><div class="row">${tog}<div class="seg xp"><span>Export</span><button id="rdbX">Excel</button><button id="rdbP">PDF</button><button id="rdbC">CSV</button><button id="rdbA" title="Register, PDF details, every word and its position, fields, revisions, templates: one workbook">All data</button></div><button class="btn sm" id="rdbR">Refresh</button></div></div>
   <div class="flt"><input id="rdq" placeholder="Filter by number, title, discipline, sheet type, level or batch" value="${esc(RG.q)}" aria-label="Filter">
     <select class="sel" id="rdw" aria-label="Received">${[['', 'Any time'], ['24h', 'Last 24 hours'], ['7d', 'Last 7 days']].map(([v, l]) => `<option value="${v}" ${RG.win === v ? 'selected' : ''}>Received: ${l}</option>`).join('')}</select>
 <span id="rdtiles" class="rdsel"></span></div>
@@ -2834,13 +2767,12 @@ const RTILES = [['Discipline', r => r.Discipline || r.DisciplineCode || 'Unknown
   ['Template', r => r.TemplateName || 'No template'], ['Batch', r => r.BatchKey || 'No batch']];
 const regBase = () => {
   const q = RG.q.trim().toLowerCase(), since = RWIN[RG.win] ? Date.now() - RWIN[RG.win] : 0;
-  return (RG.rows || []).map(r => ({ ...r, Levels: lvTxt(r.LevelsJson), Sheet: r.PageNo ?? '', PdfPath: r.RelativePath || r.FileName || '', Received: fmtRecv(r.LastIssuedUtc), ...Object.fromEntries((RG.fcols || []).map(c => [c[0], ((RG.fb || {})[r.LatestPageId] || {})[c[1]] ?? ''])) }))
-    .filter(r => (!since || (utcDate(r.LastIssuedUtc) || 0) >= since) && (!q || rcols().map(c => r[c[0]] ?? '').join(' ').toLowerCase().includes(q)));
+  return (RG.rows || []).filter(r => (!since || r._t >= since) && (!q || r._q.includes(q)));
 };
 const regTiles = (R, skip) => R.filter(r => RTILES.every(([g, fn]) => g === skip || !RG.tf[g] || fn(r) === RG.tf[g]));
 const regSort = R => {
   const k = RG.sk || 'Received', dir = RG.sd || 1, none = v => v == null || v === '';
-  const key = k === 'Received' ? r => (r.LastIssuedUtc ? +utcDate(r.LastIssuedUtc) : null) : k === 'IssueCount' || k === 'Sheet' ? r => (none(r[k]) ? null : +r[k]) : r => (none(r[k]) ? null : String(r[k]));
+  const key = k === 'Received' ? r => (r._t || null) : k === 'IssueCount' || k === 'Sheet' ? r => (none(r[k]) ? null : +r[k]) : r => (none(r[k]) ? null : String(r[k]));
   return R.map(r => [key(r), r]).sort((a, b) => {
     const x = a[0], y = b[0]; if (none(x) || none(y)) return none(x) === none(y) ? 0 : none(x) ? 1 : -1;   // empty values always last
     return dir * (typeof x === 'number' && typeof y === 'number' ? x - y : x.localeCompare(y, undefined, { numeric: true, sensitivity: 'base' }));
@@ -2857,16 +2789,25 @@ API.regPrep = () => {
     if (!skip.has(String(x.FieldName).toLowerCase()) && !order.includes(x.FieldName)) order.push(x.FieldName);
   });
   RG.fb = by; RG.fcols = order.map(n => ['F:' + n, n, 'nw']);
+  const cs = rcols();
+  RG.rows = (RG.rows || []).map(r => {
+    const x = { ...r, Levels: lvTxt(r.LevelsJson), Sheet: r.PageNo ?? '', PdfPath: r.RelativePath || r.FileName || '', Received: fmtRecv(r.LastIssuedUtc), _t: r.LastIssuedUtc ? +utcDate(r.LastIssuedUtc) : 0 };
+    RG.fcols.forEach(c => { x[c[0]] = (by[r.LatestPageId] || {})[c[1]] ?? ''; });
+    x._q = cs.map(c => x[c[0]] ?? '').join(' ').toLowerCase();
+    return x;
+  });
+  RG.issues = RG.rows.reduce((n, r) => n + (+r.IssueCount || 0), 0);
 };
 const regDbN = R => { let n = 0; R.forEach(r => { for (let i = 15; i >= 1; i--) if (r['R' + i]) { n = Math.max(n, i); break; } }); return n; };
 API.paintRegDb = async () => {
   const body = $('#rdb'); if (!body) return;
   if (!RG.rows) {
-    try { [RG.rows, RG.gaps, RG.sum, RG.fl] = await Promise.all([API.req('GET', '/register'), API.req('GET', '/register/gaps'), API.req('GET', '/register/summary'), API.req('GET', '/register/fields').catch(() => [])]); API.regPrep(); }
+    try { [RG.rows, RG.gaps, RG.fl] = await Promise.all([API.req('GET', '/register'), API.req('GET', '/register/gaps'), API.req('GET', '/register/fields').catch(() => [])]); API.regPrep(); }
     catch (e) { body.innerHTML = `<tr><td style="padding:20px;color:var(--red)">The register could not be loaded: ${esc(e.message)}</td></tr>`; return; }
     if (!$('#rdb')) return;
   }
-  { const base = regBase();
+  const base = regBase();
+  {
     $('#rdtiles').innerHTML = RTILES.map(([g, fn]) => {
       const m = new Map(); regTiles(base, g).forEach(r => { const v = fn(r); m.set(v, (m.get(v) || 0) + 1); });
       if (RG.tf[g] && !m.has(RG.tf[g])) m.set(RG.tf[g], 0);
@@ -2874,14 +2815,14 @@ API.paintRegDb = async () => {
       return '<select class="sel' + (RG.tf[g] ? ' on' : '') + '" data-rtile="' + esc(g) + '" aria-label="' + esc(g) + '" title="' + esc(RG.tf[g] ? g + ': ' + RG.tf[g] : g) + '"><option value="">' + esc(g) + ': All</option>' +
         vals.map(([v, c]) => '<option value="' + esc(v) + '"' + (RG.tf[g] === v ? ' selected' : '') + '>' + esc(v) + ' (' + c + ')</option>').join('') + '</select>';
     }).join('') + (Object.values(RG.tf).some(Boolean) ? '<button class="btn sm" id="rdtX">Clear filters</button>' : ''); }
-  const R = regDbRows(), n = regDbN(R);
+  const R = regSort(regTiles(base)), n = regDbN(R), shown = R.slice(0, RG.lim || 500);
   const th = c => `<th class="${c[2] === 'n' ? 'n' : ''}${RG.sk === c[0] ? ' on' : ''}" data-rsort="${esc(c[0])}" title="Sort by ${esc(c[1])}">${esc(c[1])}${RG.sk === c[0] ? (RG.sd > 0 ? ' ▲' : ' ▼') : ''}</th>`;
   $('#rdh').innerHTML = `<tr><th class="n sn">#</th>${RCOLS.slice(0, 3).map(th).join('')}${Array.from({ length: n }, (_, i) => `<th class="rc">R${i + 1}</th>`).join('')}${rcols().slice(3).map(th).join('')}</tr>`;
   const td = (r, c) => `<td class="${c[2]}" ${c[0] === 'FileName' || c[0] === 'PdfPath' ? 'style="overflow-wrap:anywhere;min-width:200px"' : ''}>${esc(r[c[0]] ?? '')}</td>`;
-  $('#rdb').innerHTML = R.map((r, ri) => `<tr data-rdw="${r.DrawingId}" style="cursor:pointer" title="Show everything read from this drawing"><td class="n sn">${ri + 1}</td>${RCOLS.slice(0, 3).map(c => td(r, c)).join('')}${(() => { const pp = pageById(r.LatestPageKey), o = pp ? oldestFirst(pp) : [], L = pp && pp.revs && pp.revs.latest; return Array.from({ length: n }, (_, i) => { const x = o[i], code = x ? x.rev : r['R' + (i + 1)]; return code ? `<td class="rc ${(x ? x === L : code === r.LatestRevision) ? 'lt' : ''}" title="${esc(x ? [x.desc, x.by].filter(Boolean).join(' · ') : '')}"><b>${esc(code)}</b><span>${esc(x ? x.date : '')}</span></td>` : '<td class="rc"></td>'; }).join(''); })()}${rcols().slice(3).map(c => td(r, c)).join('')}</tr>`).join('')
+  $('#rdb').innerHTML = shown.map((r, ri) => `<tr data-rdw="${r.DrawingId}" style="cursor:pointer" title="Show everything read from this drawing"><td class="n sn">${ri + 1}</td>${RCOLS.slice(0, 3).map(c => td(r, c)).join('')}${(() => { const pp = pageById(r.LatestPageKey), o = pp ? oldestFirst(pp) : [], L = pp && pp.revs && pp.revs.latest; return Array.from({ length: n }, (_, i) => { const x = o[i], code = x ? x.rev : r['R' + (i + 1)]; return code ? `<td class="rc ${(x ? x === L : code === r.LatestRevision) ? 'lt' : ''}" title="${esc(x ? [x.desc, x.by].filter(Boolean).join(' · ') : '')}"><b>${esc(code)}</b><span>${esc(x ? x.date : '')}</span></td>` : '<td class="rc"></td>'; }).join(''); })()}${rcols().slice(3).map(c => td(r, c)).join('')}</tr>`).join('')
+    + (R.length > shown.length ? `<tr><td colspan="${rcols().length + n + 1}" style="padding:12px 16px"><button class="btn sm" id="rdMore">Show ${Math.min(500, R.length - shown.length)} more</button> <span class="sample">${shown.length} of ${R.length} shown</span></td></tr>` : '')
     || `<tr><td colspan="${rcols().length + n + 1}" style="color:var(--mute);padding:20px">${RG.rows.length ? 'No drawings match.' : 'Nothing saved yet. Accept pages in the Workspace and they are saved here.'}</td></tr>`;
-  const T = (RG.sum && RG.sum.totals) || {};
-  $('#rdbS').textContent = `${R.length} of ${RG.rows.length} drawings · ${T.Issues ?? 0} revisions received · R columns come from the revision table of the latest sheet`;
+  $('#rdbS').textContent = `${R.length} of ${RG.rows.length} drawings · ${RG.issues || 0} revisions received · R columns come from the revision table of the latest sheet`;
   const G = RG.gaps || [];
   $('#rdgap').innerHTML = G.length ? `<div class="panel" style="margin-top:14px"><h3 style="margin:0 0 6px">Gaps in sheet numbers</h3><p class="sample" style="margin:0 0 8px">Sheet numbers missing between verified drawings of the same series.</p>${G.map(g => `<div class="gap"><span class="mono">${esc([g.ProjectCode, g.DisciplineCode, g.ZoneCode, g.SeriesCode].filter(Boolean).join('-'))}</span><b>${g.MissingFrom === g.MissingTo ? 'sheet ' + g.MissingFrom : 'sheets ' + g.MissingFrom + '–' + g.MissingTo}</b></div>`).join('')}</div>` : '';
 };
@@ -2938,8 +2879,9 @@ API.regPopup = async (id, pageKey) => {
 };
 /* the sheet popup of the Workspace has no register layout */
 { const _op = openPage; openPage = (...a) => { mo.classList.remove('rp'); return _op(...a); }; }
-/* and closing the popup always drops it, however the sheet popup is opened next */
-new MutationObserver(() => { if (!mo.classList.contains('show')) mo.classList.remove('rp'); }).observe(mo, { attributes: true, attributeFilter: ['class'] });
+/* and closing the popup always drops it, however the sheet popup is opened next. Only when it is there: classList.remove
+   rewrites the class attribute even for a class that is absent, which would wake this observer again, for ever (the page froze). */
+new MutationObserver(() => { if (!mo.classList.contains('show') && mo.classList.contains('rp')) mo.classList.remove('rp'); }).observe(mo, { attributes: true, attributeFilter: ['class'] });
 /* the table of the Saved register as shown (also the first sheet of the all-data workbook) */
 API.regTable = R => {
   const n = regDbN(R), fc = RG.fcols || [];
@@ -3046,8 +2988,7 @@ API.saveRules = async () => {
     if (RU.tab === 'scales') { const r = await API.req('PUT', '/rules/scales', { value: ($('#ruScales') || {}).value || '' }); RU.data.scales = r.value; }
     else await API.req('PUT', '/rules/' + RU.tab, RU.data[RU.tab]);
     msg('Checking every page again…');
-    const r = await API.req('POST', '/rules/rerun');
-    if (RU.tab === 'checkcodes') { const cfg = await API.req('GET', '/config'); API.checks = Object.fromEntries((cfg.checks || []).map(c => [c.code, c])); }
+    const r = await API.req('POST', '/rules/rerun', undefined, false, 900000);
     RU.data = null; await API.refreshIntel();
     toast(`Rules saved. ${r.pages} page${r.pages === 1 ? '' : 's'} checked again.`);
   } catch (e) { msg(''); toast('Not saved: ' + e.message); }
@@ -3055,8 +2996,8 @@ API.saveRules = async () => {
 };
 API.refreshIntel = async () => {
   const list = await API.req('GET', '/pages/intel'), byId = new Map(list.map(x => [x.id, x]));
-  for (const p of S.pages) { const x = byId.get(p.id); if (x) API.apply(p, x); }
-  RG.rows = null;
+  const changed = []; for (const p of S.pages) { const x = byId.get(p.id); if (x && API.apply(p, x)) changed.push(p); }
+  API.repaintAll(changed); RG.rows = null;
 };
 
 /* ---------- measuring: correct values, search synonyms, benchmark runs (saved on the server) ---------- */
@@ -3259,7 +3200,7 @@ API.benchTable = acc => {
 
 /* ---------- events for the new parts ---------- */
 view.addEventListener('click', e => {
-  const t = e.target.closest('[data-regsrc],[data-rdw],[data-rsort],#rdtX,[data-rutab],[data-ruadd],[data-rudel],[data-syadd],[data-sydel],[data-bnadd],[data-bndel],#rdbX,#rdbP,#rdbA,#rdbC,#rdbR,#ruSave,#ruReload,#sySave,#syUndo,#bnSave,#bnUndo,#gtTpl,#gtClr,#gtDiff'); if (!t) return;
+  const t = e.target.closest('[data-rdw],[data-rsort],#rdtX,#rdMore,[data-rutab],[data-ruadd],[data-rudel],[data-syadd],[data-sydel],[data-bnadd],[data-bndel],#rdbX,#rdbP,#rdbA,#rdbC,#rdbR,#ruSave,#ruReload,#sySave,#syUndo,#bnSave,#bnUndo,#gtTpl,#gtClr,#gtDiff'); if (!t) return;
   const d = t.dataset;
   if (d.syadd) { SY.rows.push({ term: '', alts: '' }); render(); const i = document.querySelectorAll('[data-sy$="|term"]'); if (i.length) i[i.length - 1].focus(); return; }
   if (d.sydel != null) { SY.rows.splice(+d.sydel, 1); render(); return; }
@@ -3272,10 +3213,10 @@ view.addEventListener('click', e => {
   if (t.id === 'gtTpl') { API.truthTemplate(); return; }
   if (t.id === 'gtClr') { API.clearTruth(); return; }
   if (t.id === 'gtDiff') { API.truthDiffs(); return; }
-  if (d.regsrc) { RG.src = d.regsrc; if (d.regsrc === 'db') RG.rows = null; render(); return; }
   if (d.rdw) { API.regPopup(+d.rdw); return; }
   if (d.rsort) { if (RG.sk === d.rsort) RG.sd = -RG.sd; else { RG.sk = d.rsort; RG.sd = d.rsort === 'Received' || d.rsort === 'IssueCount' ? -1 : 1; } API.paintRegDb(); return; }
-  if (t.id === 'rdtX') { RG.tf = {}; API.paintRegDb(); return; }
+  if (t.id === 'rdtX') { RG.tf = {}; RG.lim = 0; API.paintRegDb(); return; }
+  if (t.id === 'rdMore') { RG.lim = (RG.lim || 500) + 500; API.paintRegDb(); return; }
   if (d.rutab) { RU.tab = d.rutab; document.querySelectorAll('#ruTabs button').forEach(b => b.classList.toggle('on', b === t)); API.paintRules(); return; }
   if (d.ruadd) { const D = RU_DEF[RU.tab], o = {}; D.cols.forEach(c => o[c[0]] = c[3] === 'bool' ? true : c[3] === 'int' ? 10 : ''); (RU.data[RU.tab] = RU.data[RU.tab] || []).push(o); API.paintRules(); return; }
   if (d.rudel != null) { RU.data[RU.tab].splice(+d.rudel, 1); API.paintRules(); return; }
@@ -3289,7 +3230,7 @@ view.addEventListener('click', e => {
 });
 view.addEventListener('input', e => {
   const t = e.target;
-  if (t.id === 'rdq') { RG.q = t.value; API.paintRegDb(); return; }
+  if (t.id === 'rdq') { RG.q = t.value; RG.lim = 0; clearTimeout(API.rdqT); API.rdqT = setTimeout(API.paintRegDb, 150); return; }
   if (t.id === 'ruTest') { RU.test = t.value; API.ruTest(); return; }
   if (t.dataset && t.dataset.sy) { const [i, k] = t.dataset.sy.split('|'); SY.rows[+i][k] = t.value; return; }
   if (t.dataset && t.dataset.bn) {
@@ -3299,12 +3240,12 @@ view.addEventListener('input', e => {
   }
   if (t.dataset && t.dataset.ru) { const [i, k] = t.dataset.ru.split('|'), c = RU_DEF[RU.tab].cols.find(x => x[0] === k); RU.data[RU.tab][+i][k] = c[3] === 'bool' ? t.checked : c[3] === 'int' ? (t.value.trim() === '' ? null : +t.value) : t.value; if (RU.tab === 'numberformats') API.ruTest(); }
 });
-view.addEventListener('change', e => { const t = e.target; if (t.id === 'gtUp') { const f = t.files && t.files[0]; t.value = ''; if (f) API.uploadTruth(f); return; } if (t.id === 'rdw') { RG.win = t.value; API.paintRegDb(); return; } if (t.dataset && t.dataset.rtile != null) { RG.tf[t.dataset.rtile] = t.value; API.paintRegDb(); return; } if (t.type === 'checkbox' && t.dataset && t.dataset.ru) { const [i, k] = t.dataset.ru.split('|'); RU.data[RU.tab][+i][k] = t.checked; } });
+view.addEventListener('change', e => { const t = e.target; if (t.id === 'gtUp') { const f = t.files && t.files[0]; t.value = ''; if (f) API.uploadTruth(f); return; } if (t.id === 'rdw') { RG.win = t.value; API.paintRegDb(); return; } if (t.dataset && t.dataset.rtile != null) { RG.tf[t.dataset.rtile] = t.value; RG.lim = 0; API.paintRegDb(); return; } if (t.type === 'checkbox' && t.dataset && t.dataset.ru) { const [i, k] = t.dataset.ru.split('|'); RU.data[RU.tab][+i][k] = t.checked; } });
 mo.addEventListener('click', e => {
   const r = e.target.closest('[data-rpshow]'); if (r) { e.stopPropagation(); API.regPopup(+mo.dataset.rpd, +r.dataset.rpshow); return; }
   if (e.target.closest('[data-rpraw]')) { e.stopPropagation(); openRaw(mo.rpPage); return; }
   const fv = e.target.closest('[data-rpf],[data-rpr]'), p = mo.rpPage;
-  if (fv && p && mo.rpV) { e.stopPropagation(); const bx = fv.dataset.rpf != null ? (p.fields[fv.dataset.rpf] || {}).box : (oldestFirst(p)[+fv.dataset.rpr] || {}).box; if (bx) mo.rpV.focus(padBox(bx, .02)); return; } const b = e.target.closest('[data-rhopen]'); if (b) { e.stopPropagation(); openPage(+b.dataset.rhopen); } });
+  if (fv && p && mo.rpV) { e.stopPropagation(); const bx = fv.dataset.rpf != null ? (p.fields[fv.dataset.rpf] || {}).box : (oldestFirst(p)[+fv.dataset.rpr] || {}).box; if (bx) mo.rpV.focus(padBox(bx, .02)); return; } });
 
 /* a re-upload replaced a stored document: drop its pages here. The server removed those not in the register; sheets in the
    register stay there (hidden from the workspace) until the new copy's sheet is accepted. */
@@ -3312,9 +3253,10 @@ API.dropDoc = docId => {
   const old = S.pages.filter(p => p.docId === docId); if (!old.length) return;
   const gone = new Set(old.map(p => p.id));
   for (let i = S.pages.length - 1; i >= 0; i--) if (gone.has(S.pages[i].id)) S.pages.splice(i, 1);
+  PIX.n = -1;   // the page lookup must be rebuilt: the replacing pages can bring the count back to the same number
   old.forEach(p => { API.sent.delete(p.id); API.full.delete(p.id); API.linesSent.delete(p.id); API.failed.delete(p.id); if (p.docKey) { fileRefs.delete(p.docKey); docCache.delete(p.docKey); } });
   if (gone.has(WS.sel)) { WS.sel = null; WS.shownSel = null; }
-  RG.rows = null; RG.gaps = null; RG.sum = null;
+  RG.rows = null; RG.gaps = null;
 };
 
 /* Clear the workspace: removes the pages of the batch shown (or of every batch) so a new set can be uploaded.
@@ -3332,16 +3274,18 @@ API.clearWorkspace = async () => {
     for (let k = 0; k < 20 && API.pending(); k++) { await API.flush(); await new Promise(r => setTimeout(r, 150)); }
     if (API.pending()) { toast('Pages are still being saved. Try again in a moment.'); return; }
   }
-  while (API.busy) await new Promise(r => setTimeout(r, 100));   // let a running save finish first
+  for (let k = 0; API.busy && k < 600; k++) await new Promise(r => setTimeout(r, 100));   // let a running save finish first (at most a minute)
+  if (API.busy) { toast('A save is still running. Try again in a moment.'); return; }
   API.busy = true;
   try {
     let res = null;
     if (API.on) { API.show('saving', 'Clearing…'); res = await API.req('POST', '/workspace/clear', { batch: all ? null : b }); }
     const gone = new Set(ps.map(p => p.id));
     for (let i = S.pages.length - 1; i >= 0; i--) if (gone.has(S.pages[i].id)) S.pages.splice(i, 1);
+  PIX.n = -1;   // the page lookup must be rebuilt: the replacing pages can bring the count back to the same number
     ps.forEach(p => { API.sent.delete(p.id); API.full.delete(p.id); API.linesSent.delete(p.id); API.failed.delete(p.id); if (p.docKey) { fileRefs.delete(p.docKey); docCache.delete(p.docKey); } });
     for (let i = S.batches.length - 1; i >= 0; i--) if (all || S.batches[i].id === b) { API.batchSent.delete(S.batches[i].id); S.batches.splice(i, 1); }
-    WS.sel = null; WS.shownSel = null; WS.batch = 'latest'; RG.rows = null; RG.gaps = null; RG.sum = null; RG.tf = {};
+    WS.sel = null; WS.shownSel = null; WS.batch = 'latest'; RG.rows = null; RG.gaps = null; RG.tf = {};
     const kept = res ? res.kept : 0;
     S.log.unshift([`Cleared ${all ? 'the workspace' : 'batch ' + b}: ${pl(n)}${kept ? `, ${pl(kept)} stay in the register` : ''}`, 'ExtractIQ', now()]);
     if (API.on) API.show('ok');

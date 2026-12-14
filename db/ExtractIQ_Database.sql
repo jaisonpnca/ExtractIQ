@@ -211,6 +211,8 @@ CREATE TABLE xiq.Documents (
 );
 /* one current copy per file; replaced copies wait for their pages to be accepted again */
 CREATE UNIQUE INDEX UX_Documents_Sha ON xiq.Documents(Sha256) WHERE ReplacedUtc IS NULL;
+CREATE INDEX IX_Documents_Sha_Replaced ON xiq.Documents(Sha256) WHERE ReplacedUtc IS NOT NULL;   -- usp_SaveToRegister finds the replaced copies of a file
+CREATE INDEX IX_Documents_Batch ON xiq.Documents(BatchId);
 
 CREATE TABLE xiq.Pages (
     PageId          int IDENTITY PRIMARY KEY,

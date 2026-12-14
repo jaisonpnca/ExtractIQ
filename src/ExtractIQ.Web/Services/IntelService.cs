@@ -152,7 +152,9 @@ public sealed class IntelService
         {
             foreach (var nf in rules.NumberFormats)
             {
-                var m = nf.Rx.Match(dn);
+                Match m;
+                try { m = nf.Rx.Match(dn); }
+                catch (RegexMatchTimeoutException) { continue; }   // a pattern from Settings that runs away is skipped, not waited for
                 if (!m.Success) continue;
                 string? G(string name) => m.Groups[name] is { Success: true } g && g.Value.Length > 0 ? g.Value : null;
                 res.NumberFormatId = nf.Id;
