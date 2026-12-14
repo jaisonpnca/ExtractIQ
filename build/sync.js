@@ -507,12 +507,42 @@ API.truthTemplate = () => {
   download(`ExtractIQ_correct_values_${stamp()}.csv`, X.csv(['File', 'Page', 'Field', 'Value'], rows), 'text/csv;charset=utf-8');
   toast(`${rows.length} rows downloaded. Check every value against the sheet before uploading it as correct values.`);
 };
+/* accuracy per template: where values are wrong, and whether they came from the box or from a fallback */
+const accSame = (p, k, g) => ENG.norm(val(p, k)) === ENG.norm(g[k]);
+API.tplLabel = p => p.tplId ? (tplName(p.tplId) || 'Template ' + p.tplId) : 'No template (read by labels)';
+API.accByTemplate = () => {
+  const by = new Map();
+  for (const p of S.pages) {
+    const g = S.truth[p.id]; if (!g) continue;
+    const key = p.tplId || 0;
+    if (!by.has(key)) by.set(key, { name: API.tplLabel(p), pages: 0, per: Object.fromEntries(ACC_FIELDS.map(k => [k, [0, 0]])), ok: 0, tot: 0 });
+    const R = by.get(key); R.pages++;
+    for (const k of ACC_FIELDS) { if (g[k] == null) continue; const c = accSame(p, k, g) ? 1 : 0; R.per[k][0] += c; R.per[k][1]++; R.ok += c; R.tot++; }
+  }
+  return [...by.values()].sort((a, b) => b.pages - a.pages);
+};
+API.accTplHTML = () => {
+  const T = API.accByTemplate(); if (!T.length) return '';
+  const cell = ([c, t]) => !t ? '<td class="n">—</td>' : `<td class="n" style="${c / t < .95 ? 'color:var(--amb,#a2600d);font-weight:600' : ''}" title="${c} of ${t} correct">${Math.round(c / t * 100)}%</td>`;
+  return `<h3 style="margin:14px 0 4px;font-size:14px">By template</h3><p class="sub" style="margin:0 0 6px">Below 95% is shown in amber. Settings > Correct values > Download differences lists every wrong value and where it was read from.</p><div class="tw"><table><thead><tr><th>Template</th><th class="n">Pages</th>${ACC_FIELDS.map(k => `<th class="n">${esc(k)}</th>`).join('')}<th class="n">All</th></tr></thead><tbody>${T.map(R => `<tr><td>${esc(R.name)}</td><td class="n">${R.pages}</td>${ACC_FIELDS.map(k => cell(R.per[k])).join('')}${cell([R.ok, R.tot])}</tr>`).join('')}</tbody></table></div>`;
+};
+API.truthDiffs = () => {
+  const rows = [];
+  for (const p of S.pages) {
+    const g = S.truth[p.id]; if (!g) continue;
+    for (const k of ACC_FIELDS) if (g[k] != null && !accSame(p, k, g)) { const f = (p.fields || {})[k] || {}; rows.push([p.file, p.pageNo, API.tplLabel(p), k, String(val(p, k) ?? ''), g[k], f.src || '', f.conf != null ? Math.round(f.conf * 100) + '%' : '']); }
+  }
+  if (!Object.keys(S.truth).length) { toast('No page in the workspace has correct values yet'); return; }
+  if (!rows.length) { toast('No differences: every checked value matches its correct value'); return; }
+  download(`ExtractIQ_differences_${stamp()}.csv`, X.csv(['File', 'Page', 'Template', 'Field', 'Read', 'Correct', 'Read from', 'Confidence'], rows), 'text/csv;charset=utf-8');
+  toast(`${rows.length} difference${rows.length === 1 ? '' : 's'} downloaded`);
+};
 API.truthHTML = () => {
   API.mapTruth();
   const sheets = new Set(API.truthRows.map(r => String(r.file).toLowerCase() + '\u0001' + r.page)).size, n = Object.keys(S.truth).length;
   return `<p class="sub">Correct values are what the sheets really say. Accuracy on the Overview compares them with what was read: ${ACC_FIELDS.join(', ')}. Upload a CSV with the columns <b>File, Page, Field, Value</b>, one row per value (Page is the sheet number in the PDF, from 1). Uploading again replaces the whole set.</p>
   <div class="panel" style="max-width:760px;display:grid;gap:12px"><div><b>${API.truthRows.length.toLocaleString()}</b> values for <b>${sheets}</b> sheet${sheets === 1 ? '' : 's'} ${API.on && API.measureOn ? 'saved on the local server' : '<span style="color:var(--red)">not saved: ' + (API.on ? 'run db/patch_2026-12-14_truth_synonyms_bench.sql' : 'the local server is not connected') + '</span>'} · <b>${n}</b> of the pages in the workspace have correct values</div>
-  <div class="row"><label class="btn pri">Upload CSV<input type="file" id="gtUp" accept=".csv,text/csv" hidden></label><button class="btn" id="gtTpl" title="A CSV of the loaded pages with what was read. Correct it by hand, then upload it">Download a CSV to fill in</button><button class="btn" id="gtClr" style="color:var(--red);border-color:var(--red)" ${API.truthRows.length ? '' : 'disabled'}>Clear correct values</button></div></div>`;
+  <div class="row"><label class="btn pri">Upload CSV<input type="file" id="gtUp" accept=".csv,text/csv" hidden></label><button class="btn" id="gtTpl" title="A CSV of the loaded pages with what was read. Correct it by hand, then upload it">Download a CSV to fill in</button><button class="btn" id="gtDiff" title="Every value that differs from its correct value, with the template and where it was read from" ${n ? '' : 'disabled'}>Download differences</button><button class="btn" id="gtClr" style="color:var(--red);border-color:var(--red)" ${API.truthRows.length ? '' : 'disabled'}>Clear correct values</button></div></div>`;
 };
 
 /* Settings > Search synonyms: editable when the server keeps them */
@@ -584,7 +614,7 @@ API.benchTable = acc => {
 
 /* ---------- events for the new parts ---------- */
 view.addEventListener('click', e => {
-  const t = e.target.closest('[data-regsrc],[data-rdw],[data-rutab],[data-ruadd],[data-rudel],[data-syadd],[data-sydel],[data-bnadd],[data-bndel],#rdbX,#rdbP,#rdbA,#rdbC,#rdbR,#ruSave,#ruReload,#sySave,#syUndo,#bnSave,#bnUndo,#gtTpl,#gtClr'); if (!t) return;
+  const t = e.target.closest('[data-regsrc],[data-rdw],[data-rutab],[data-ruadd],[data-rudel],[data-syadd],[data-sydel],[data-bnadd],[data-bndel],#rdbX,#rdbP,#rdbA,#rdbC,#rdbR,#ruSave,#ruReload,#sySave,#syUndo,#bnSave,#bnUndo,#gtTpl,#gtClr,#gtDiff'); if (!t) return;
   const d = t.dataset;
   if (d.syadd) { SY.rows.push({ term: '', alts: '' }); render(); const i = document.querySelectorAll('[data-sy$="|term"]'); if (i.length) i[i.length - 1].focus(); return; }
   if (d.sydel != null) { SY.rows.splice(+d.sydel, 1); render(); return; }
@@ -596,6 +626,7 @@ view.addEventListener('click', e => {
   if (t.id === 'bnUndo') { BN.rows = null; BN.msg = ''; render(); return; }
   if (t.id === 'gtTpl') { API.truthTemplate(); return; }
   if (t.id === 'gtClr') { API.clearTruth(); return; }
+  if (t.id === 'gtDiff') { API.truthDiffs(); return; }
   if (d.regsrc) { RG.src = d.regsrc; if (d.regsrc === 'db') RG.rows = null; render(); return; }
   if (d.rdw) { API.regHistory(+d.rdw); return; }
   if (d.rutab) { RU.tab = d.rutab; document.querySelectorAll('#ruTabs button').forEach(b => b.classList.toggle('on', b === t)); API.paintRules(); return; }

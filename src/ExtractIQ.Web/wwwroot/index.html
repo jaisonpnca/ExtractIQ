@@ -607,6 +607,15 @@ function combine(ls, mode) {
   return out.replace(/\s+/g, ' ').trim();
 }
 function boxText(words, box, mode) { const ls = lines(inBox(words, box)); return { v: combine(ls, mode || 'Join'), raw: ls }; }
+/* removes a label printed inside a box from the start of its value: "DWG NO: 24026-AR-01" → "24026-AR-01".
+   labels: the field's labels, separated by |; the longest is tried first. Nothing is removed if only the label is there. */
+function stripLabel(v, labels) {
+  const esc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s*');
+  const labs = String(labels || '').split('|').map(s => s.trim()).filter(Boolean).sort((a, b) => b.length - a.length)
+    .map(l => new RegExp('^\\s*' + esc(l) + '(?![A-Za-z0-9])\\s*(?:NO(?![A-Za-z0-9])\\.?|NUMBER(?![A-Za-z0-9]))?\\s*[:.\\-–#]*\\s*', 'i'));
+  const one = s => { s = String(s ?? ''); for (const rx of labs) { const m = s.match(rx); if (m && s.slice(m[0].length).trim()) return s.slice(m[0].length).trim(); } return s; };
+  return Array.isArray(v) ? (v.length ? [one(v[0]), ...v.slice(1)] : v) : one(v);
+}
 
 /* template matching by size + anchors + keyword */
 /* Template positions are kept in mm from the template's corner (bottom-right by default), because a title block
@@ -694,7 +703,7 @@ function pairField(page, fd, allSyn) {
       const mh = h1;
       let ls = lines(ws).slice(0, maxL);
       let v = combine(ls, fd.mode);
-      const pat = fd.pattern ? new RegExp(fd.pattern) : null;
+      const pat = fd.pattern ? (() => { try { return new RegExp(fd.pattern); } catch (e) { return null; } })() : null;
       if (pat && typeof v === 'string' && !pat.test(v)) { const tk = v.split(' ').find(x => pat.test(x)); if (tk) { v = tk; ws = ws.filter(w => w.t === tk); } }
       const val = Array.isArray(v) ? v.join(' ') : v;
       const score = (pat && pat.test(val) ? 2 : 0) + (kind === 'below' ? 1 : 0.5) + Math.min(1, mh / lh / 3);
@@ -893,11 +902,11 @@ function extract(page, ctx) {
   const defs = page.tplId ? m.t.fields.map(f => ({ ...fieldDefs.find(d => d.name === f.name) || { name: f.name }, ...f })) : fieldDefs;
   for (const fd of defs) {
     if (fd.mode === 'Table') { fields[fd.name] = { v: [], src: 'None', conf: 0, box: fd.box || null, patOk: null, req: !!fd.req, mode: 'List' }; continue; }
-    const pat = fd.pattern ? new RegExp(fd.pattern) : null;
+    let pat = null; try { pat = fd.pattern ? new RegExp(fd.pattern) : null; } catch (e) { }   // a bad pattern is ignored, not fatal
     let r = null, src = null;
     if (page.tplId && fd.box) {
       const b = mapBox(fd.box, m.t, page, m.dx || 0, m.dy || 0);
-      const bt = boxText(page.words, b, fd.mode); r = { v: bt.v, box: b }; src = m.score >= 0.8 ? 'Box' : 'BoxS';
+      const bt = boxText(page.words, b, fd.mode); if (fd.strip) bt.v = stripLabel(bt.v, fd.syn || fd.name); r = { v: bt.v, box: b }; src = m.score >= 0.8 ? 'Box' : 'BoxS';
     }
     if ((!r || !String(r.v).length) && page.quality !== 'None') { const p = pairField(page, fd, allSyn); if (p) { r = p; src = 'Pairing'; } }
     if ((!r || !String(r.v).length) && page.quality !== 'None') { const p = rulesFind(page, fd.name); if (p) { r = p; src = 'Rules'; } }
@@ -977,7 +986,7 @@ function search(pages, terms, projId) {
   }
   return res.sort((a, b) => b.score - a.score);
 }
-return { mapBox, mapPt, cellAround, readByCells, confidence, findRevTable, revFinish, applyRevs, revRank, parseDate, REV_DEF, norm, isoSize, itemsToWords, inBox, lines, combine, boxText, scoreTemplate, bestTemplate, pairField, rulesFind, extract, checks, autodraft, expand, search, median, clamp };
+return { mapBox, mapPt, cellAround, readByCells, confidence, findRevTable, revFinish, applyRevs, revRank, parseDate, REV_DEF, norm, isoSize, itemsToWords, inBox, lines, combine, boxText, stripLabel, scoreTemplate, bestTemplate, pairField, rulesFind, extract, checks, autodraft, expand, search, median, clamp };
 })();
 
 
@@ -1388,7 +1397,7 @@ V.dashboard = () => {
     <div class="cols">${col(P.length, 'Read', '#upload', '#9fb4c7')}${col(matched, 'Matched', '#match', '#d6b36e')}${col(rv, 'Review', '#review', '#e08a4a')}${col(au + ve, 'Register', '#register', '#151515')}</div></div>
   <div class="panel"><div class="ch"><h3>Accuracy</h3><a class="go" href="#settings" aria-label="Correct values">${ARROW}</a></div><p class="sub" style="margin:0">Fields equal to the correct value · ${acc.n} pages checked</p><div class="gauge"><svg viewBox="0 0 300 260"><defs><linearGradient id="gg" x1="0" x2="1"><stop offset="0" stop-color="#9fb4c7"/><stop offset=".6" stop-color="#d6c36e"/><stop offset="1" stop-color="#e3b04a"/></linearGradient></defs><path d="${arc(a0, a1)}" fill="none" stroke="#e6e3dc" stroke-width="12" stroke-linecap="round"/><path d="${arc(a0, Math.max(a0 + .01, ang))}" fill="none" stroke="url(#gg)" stroke-width="12" stroke-linecap="round"/>${ticks}</svg><div class="c"><b>${pct(acc.all)}</b><span>no edits</span></div></div></div>
   <div class="panel"><div class="ch"><h3>Project numbers</h3><a class="go" href="#register" aria-label="Open register">${ARROW}</a></div><p class="sub">Taken from the drawing number. Linking to the projects table comes later</p>${[...new Set(P.map(p => p.projNum || ''))].map(n => ({ n, ps: P.filter(p => (p.projNum || '') === n) })).sort((a, b) => b.ps.length - a.ps.length).map(x => `<div class="hr"><div>${x.n ? `<span class="mono">${esc(x.n)}</span>` : '<span class="sample">No number found</span>'}</div>${bar(x.ps)}<div class="n">${x.ps.length}</div></div>`).join('') || '<p class="sample">No drawings yet</p>'}</div></div>
-  <div class="grid d2"><div class="panel"><div class="ch"><h3>Accuracy by field</h3></div><p class="sub">Measured against the correct values you upload</p>${Object.entries(acc.per).map(([k, v]) => `<div class="hr"><div>${esc(k)}</div><div class="stk"><i style="width:${(v || 0) * 100}%;background:${v >= .95 ? '#151515' : '#d6b36e'}"></i></div><div class="n">${pct(v)}</div></div>`).join('')}</div>
+  <div class="grid d2"><div class="panel"><div class="ch"><h3>Accuracy by field</h3></div><p class="sub">Measured against the correct values you upload</p>${Object.entries(acc.per).map(([k, v]) => `<div class="hr"><div>${esc(k)}</div><div class="stk"><i style="width:${(v || 0) * 100}%;background:${v >= .95 ? '#151515' : '#d6b36e'}"></i></div><div class="n">${pct(v)}</div></div>`).join('')}${API.accTplHTML()}</div>
   <div class="panel"><div class="ch"><h3>Benchmark · 100 PDFs</h3></div><p class="sub">${API.benchSub()}</p><div class="tw"><table>${API.benchTable(acc)}</table></div></div>
   <div class="panel" style="grid-column:1/-1"><div class="ch"><h3>Recent activity</h3></div><ul class="feed">${S.log.slice(0, 6).map(l => `<li><span>${esc(l[0])} <span style="color:var(--mute)">· ${esc(l[1])}</span></span><time>${esc(l[2])}</time></li>`).join('')}</ul></div></div>
   <p class="sample" style="margin-top:14px">${S.pages.length ? "Accuracy appears once correct values are loaded in Settings. " + (API.benchPlaceholder() ? 'Benchmark minutes are placeholders until the measured runs.' : '') : "No drawings yet. Drop PDFs anywhere, or open the Workspace to choose files."}</p></div>`;
@@ -1846,12 +1855,14 @@ async function importTemplates(input) {
     let j; try { j = JSON.parse(await jf.file.text()); } catch (e) { bad++; continue; }
     const list = j && j.format === 'ExtractIQ.templates' ? j.templates : Array.isArray(j) && j[0] && j[0].fields ? j : j && Array.isArray(j.fields) && j.wMm ? [j] : null;
     if (!list) { if (jsons.length === 1) { importLegacy(j); return; } legacy++; continue; }
-    (j.fieldDefs || []).forEach(f => { if (f && f.name && !fd(f.name)) S.fieldDefs.push({ type: 'Text', mode: 'Join', syn: f.name, ...f }); });
+    /* labels of a field that already exists here are not changed; when the file's labels differ, they go on this template's boxes */
+    const impSyn = {};
+    (j.fieldDefs || []).forEach(f => { if (!f || !f.name) return; const cur = fd(f.name); if (!cur) S.fieldDefs.push({ type: 'Text', mode: 'Join', syn: f.name, ...f }); else if (f.syn && String(f.syn).trim() && String(f.syn).trim() !== String(cur.syn || '').trim()) impSyn[f.name] = String(f.syn).trim(); });
     if (j.synonyms) for (const [k, v] of Object.entries(j.synonyms)) if (!S.synonyms[k]) S.synonyms[k] = v;
     for (const t0 of list) {
       if (!t0 || !Array.isArray(t0.fields) || !(+t0.wMm) || !(+t0.hMm) || t0.fields.some(f => !f.name || !Array.isArray(f.box) || f.box.length !== 4)) { bad++; continue; }
       const t = { tol: 5, orient: +t0.wMm >= +t0.hMm ? 'Landscape' : 'Portrait', keyword: '', prio: 10, active: true, anchors: [], ...JSON.parse(JSON.stringify(t0)) }; delete t.source_id;
-      t.wMm = +t.wMm; t.hMm = +t.hMm; t.fields.forEach(f => { f.mode = f.mode || (fd(f.name) || {}).mode || 'Join'; ensureField(f.name, f.mode); });
+      t.wMm = +t.wMm; t.hMm = +t.hMm; t.fields.forEach(f => { f.mode = f.mode || (fd(f.name) || {}).mode || 'Join'; ensureField(f.name, f.mode); if (impSyn[f.name] && !f.syn) f.syn = impSyn[f.name]; });
       t.source = t0.source ? { file: t0.source.file, pageNo: t0.source.page || t0.source.pageNo || 1 } : null;
       const ex = S.templates.find(x => x.name === t.name && Math.abs(x.wMm - t.wMm) <= 2 && Math.abs(x.hMm - t.hMm) <= 2);
       if (ex) { t.id = ex.id; t.ver = Math.max(ex.ver, t.ver || 0) + 1; if (!t.source) t.source = ex.source || null; S.templates[S.templates.indexOf(ex)] = t; updated++; }
@@ -1922,8 +1933,9 @@ function bindDesigner() {
   $('#dAdd').onclick = () => setAdd(!D.adding); $('#dAdd2').onclick = () => setAdd(!D.adding);
   const paintList = () => {
     $('#dcount').textContent = t.fields.length;
-    fl.innerHTML = t.fields.map((f, i) => { let v; if (f.mode === 'Table') { const T = ENG.findRevTable(p, S.revCfg, f.box); v = T && T.rows.length ? `${T.rows.length} revision rows · latest ${T.latest ? T.latest.rev : ''} · header found here\n` + T.value.join('\n') : 'Draw this box around the revision table header row (Rev · Description · Date · By). The table grows from there.'; } else { const r = ENG.boxText(p.words, f.box, f.mode); v = Array.isArray(r.v) ? r.v.join('\n') : r.v; } const def = fd(f.name) || {}; let pok = null; try { pok = def.pattern && v ? new RegExp(def.pattern).test(v) : null; } catch (e) { }
-      return `<div class="fr ${i === D.sel ? 'sel' : ''}" data-fi="${i}"><span class="dot" style="background:${COLORS[i % COLORS.length]}"></span><input class="nmi" data-ren="${i}" value="${esc(f.name)}" aria-label="Field name" list="fnl"><select class="mdi" data-mode="${i}" aria-label="Line mode" title="How lines inside the box are combined"><option ${f.mode === 'Join' ? 'selected' : ''} value="Join">Join</option><option ${f.mode === 'Lines' ? 'selected' : ''} value="Lines">Lines</option><option ${f.mode === 'List' ? 'selected' : ''} value="List">List</option><option ${f.mode === 'Table' ? 'selected' : ''} value="Table">Table</option></select><button class="ic" data-del="${i}" aria-label="Delete ${esc(f.name)}">✕</button><div class="lv ${v ? '' : 'no'}">${v ? esc(v) : 'Nothing inside this box'}</div>${pok === false ? '<div class="fwarn">Pattern check failed</div>' : ''}</div>`; }).join('') + `<datalist id="fnl">${S.fieldDefs.map(f => `<option value="${esc(f.name)}">`).join('')}</datalist>` || '';
+    fl.innerHTML = t.fields.map((f, i) => { let v; if (f.mode === 'Table') { const T = ENG.findRevTable(p, S.revCfg, f.box); v = T && T.rows.length ? `${T.rows.length} revision rows · latest ${T.latest ? T.latest.rev : ''} · header found here\n` + T.value.join('\n') : 'Draw this box around the revision table header row (Rev · Description · Date · By). The table grows from there.'; } else { const r = ENG.boxText(p.words, f.box, f.mode); if (f.strip) r.v = ENG.stripLabel(r.v, f.syn || (fd(f.name) || {}).syn || f.name); v = Array.isArray(r.v) ? r.v.join('\n') : r.v; } const def = fd(f.name) || {}, ownPat = f.pattern || def.pattern; let pok = null; try { pok = ownPat && v ? new RegExp(ownPat).test(v) : null; } catch (e) { }
+      const own = [f.syn ? 'labels' : '', f.pattern ? 'pattern' : '', f.strip ? 'label removed' : ''].filter(Boolean);
+      return `<div class="fr ${i === D.sel ? 'sel' : ''}" data-fi="${i}"><span class="dot" style="background:${COLORS[i % COLORS.length]}"></span><input class="nmi" data-ren="${i}" value="${esc(f.name)}" aria-label="Field name" list="fnl"><select class="mdi" data-mode="${i}" aria-label="Line mode" title="How lines inside the box are combined"><option ${f.mode === 'Join' ? 'selected' : ''} value="Join">Join</option><option ${f.mode === 'Lines' ? 'selected' : ''} value="Lines">Lines</option><option ${f.mode === 'List' ? 'selected' : ''} value="List">List</option><option ${f.mode === 'Table' ? 'selected' : ''} value="Table">Table</option></select><button class="ic" data-del="${i}" aria-label="Delete ${esc(f.name)}">✕</button>${own.length ? `<div class="sample" title="Settings for this layout only. Double-click the box to change them." style="grid-column:1/-1;margin:2px 0 0">This layout: ${own.join(' · ')}</div>` : ''}<div class="lv ${v ? '' : 'no'}">${v ? esc(v) : 'Nothing inside this box'}</div>${pok === false ? '<div class="fwarn">Pattern check failed</div>' : ''}</div>`; }).join('') + `<datalist id="fnl">${S.fieldDefs.map(f => `<option value="${esc(f.name)}">`).join('')}</datalist>` || '';
     if (!t.fields.length) fl.innerHTML = '<div class="empty">No boxes yet. Click <b>+ Add box</b>, then drag on the sheet.</div>';
     const s = ENG.scoreTemplate(p, { ...t, kb: null }); $('#dsc').innerHTML = s.score ? `<div class="mscore"><b style="color:${s.score >= .8 ? 'var(--ok)' : 'var(--amb)'}">${s.score.toFixed(2)}</b><span class="sample">${s.found ?? 0} of ${t.anchors.length} labels found in their cells${s.shiftMm && (s.shiftMm[0] || s.shiftMm[1]) ? ` · shifted ${s.shiftMm[0]} / ${s.shiftMm[1]} mm` : ''} · ${s.score >= .8 ? 'auto-match' : s.score >= .5 ? 'suggested' : 'no match'}</span></div>` : '<span class="sample">Sheet size does not match this page</span>';
     V1.refreshRaw();
@@ -1964,11 +1976,22 @@ function bindDesigner() {
   function askName(b, e, idx) {
     const vw = V1.vw, r = vw.getBoundingClientRect(), cur = idx >= 0 ? t.fields[idx] : null;
     const preview = ENG.boxText(p.words, b, cur ? cur.mode : 'Join').v;
-    vw.insertAdjacentHTML('beforeend', `<div class="pop" style="left:${Math.max(vw.scrollLeft + 8, Math.min(e.clientX - r.left + vw.scrollLeft + 8, vw.scrollLeft + vw.clientWidth - 260))}px;top:${e.clientY - r.top + vw.scrollTop + 8}px"><b style="font-size:13px">${cur ? 'Rename box' : 'Name this box'}</b><input id="pn" list="pnl" placeholder="e.g. Title" autocomplete="off" value="${cur ? esc(cur.name) : ''}"><datalist id="pnl">${S.fieldDefs.map(f => `<option value="${esc(f.name)}">`).join('')}</datalist><select id="pm"><option value="Join">Join lines with spaces</option><option value="Lines">Keep line breaks</option><option value="List">List, one per line</option><option value="Table">Revision table (box the header row)</option></select><div class="sample" style="overflow-wrap:anywhere">Reads: ${esc(Array.isArray(preview) ? preview.join(' | ') : preview || 'nothing yet')}</div><div class="row"><button class="btn pri sm" id="pok">${cur ? 'Save' : 'Add field'}</button><button class="btn sm" id="pno">Cancel</button></div></div>`);
+    vw.insertAdjacentHTML('beforeend', `<div class="pop" style="left:${Math.max(vw.scrollLeft + 8, Math.min(e.clientX - r.left + vw.scrollLeft + 8, vw.scrollLeft + vw.clientWidth - 260))}px;top:${e.clientY - r.top + vw.scrollTop + 8}px"><b style="font-size:13px">${cur ? 'Rename box' : 'Name this box'}</b><input id="pn" list="pnl" placeholder="e.g. Title" autocomplete="off" value="${cur ? esc(cur.name) : ''}"><datalist id="pnl">${S.fieldDefs.map(f => `<option value="${esc(f.name)}">`).join('')}</datalist><select id="pm"><option value="Join">Join lines with spaces</option><option value="Lines">Keep line breaks</option><option value="List">List, one per line</option><option value="Table">Revision table (box the header row)</option></select><div class="sample" id="pprev" style="overflow-wrap:anywhere">Reads: ${esc(Array.isArray(preview) ? preview.join(' | ') : preview || 'nothing yet')}</div>
+      <details ${cur && (cur.syn || cur.pattern || cur.strip) ? 'open' : ''} style="font-size:12.5px"><summary style="cursor:pointer">Settings for this layout only</summary><div style="display:grid;gap:6px;margin-top:6px">
+        <label class="sample">Labels on this layout, separated by |<input id="psyn" value="${esc(cur && cur.syn || '')}" placeholder="${esc(((fd(cur ? cur.name : '') || {}).syn) || 'shared labels from Settings > Fields')}" style="width:100%"></label>
+        <label class="sample">Pattern check (regular expression)<input id="ppat" class="mono" value="${esc(cur && cur.pattern || '')}" placeholder="${esc(((fd(cur ? cur.name : '') || {}).pattern) || 'shared pattern, if any')}" style="width:100%"></label>
+        <label class="sample" style="display:flex;align-items:center;gap:6px"><input type="checkbox" id="pstrip" ${cur && cur.strip ? 'checked' : ''} style="width:16px;height:16px;min-width:0;flex:none;margin:0;padding:0"> Remove the label printed inside the box (e.g. "DWG NO:")</label>
+        <span class="sample">Empty means the shared setting in Settings > Fields is used.</span></div></details><div class="row"><button class="btn pri sm" id="pok">${cur ? 'Save' : 'Add field'}</button><button class="btn sm" id="pno">Cancel</button></div></div>`);
     const inp = $('#pn'); if (cur) $('#pm').value = cur.mode; inp.focus(); inp.select();
-    inp.oninput = () => { const d = fd(inp.value.trim()); if (d && !cur) $('#pm').value = d.mode; };
-    const ok = () => { const n = inp.value.trim(); if (!n) { inp.focus(); return; } ensureField(n, $('#pm').value);
-      if (cur) { cur.name = n; cur.mode = $('#pm').value; } else { t.fields.push({ name: n, box: b.map(v => +v.toFixed(4)), mode: $('#pm').value }); D.sel = t.fields.length - 1; }
+    const pv = () => { const n = inp.value.trim(), d = fd(n) || {}; let v = ENG.boxText(p.words, b, $('#pm').value).v; if ($('#pstrip').checked) v = ENG.stripLabel(v, $('#psyn').value.trim() || d.syn || n); $('#pprev').textContent = 'Reads: ' + ((Array.isArray(v) ? v.join(' | ') : v) || 'nothing yet'); $('#psyn').placeholder = d.syn || 'shared labels from Settings > Fields'; $('#ppat').placeholder = d.pattern || 'shared pattern, if any'; };
+    inp.oninput = () => { const d = fd(inp.value.trim()); if (d && !cur) $('#pm').value = d.mode; pv(); };
+    ['#pm', '#psyn', '#pstrip'].forEach(s => $(s).addEventListener(s === '#psyn' ? 'input' : 'change', pv)); if (cur && cur.strip) pv();
+    const own = f => { const sy = $('#psyn').value.split('|').map(x => x.trim()).filter(Boolean).join('|'), pt = $('#ppat').value.trim();
+      if (sy) f.syn = sy; else delete f.syn; if (pt) f.pattern = pt; else delete f.pattern; if ($('#pstrip').checked) f.strip = true; else delete f.strip; return f; };
+    const ok = () => { const n = inp.value.trim(); if (!n) { inp.focus(); return; }
+      const pt = $('#ppat').value.trim(); if (pt) { try { new RegExp(pt); } catch (er) { toast('The pattern is not a valid regular expression: ' + er.message); $('#ppat').focus(); return; } }
+      ensureField(n, $('#pm').value);
+      if (cur) { cur.name = n; cur.mode = $('#pm').value; own(cur); } else { t.fields.push(own({ name: n, box: b.map(v => +v.toFixed(4)), mode: $('#pm').value })); D.sel = t.fields.length - 1; }
       closePop(); setAdd(false); V1.paint(); paintList(); };
     $('#pok').onclick = ok; inp.onkeydown = ev => { if (ev.key === 'Enter') ok(); if (ev.key === 'Escape') { closePop(); setAdd(false); } };
     $('#pno').onclick = () => { closePop(); setAdd(false); };
@@ -3012,12 +3035,42 @@ API.truthTemplate = () => {
   download(`ExtractIQ_correct_values_${stamp()}.csv`, X.csv(['File', 'Page', 'Field', 'Value'], rows), 'text/csv;charset=utf-8');
   toast(`${rows.length} rows downloaded. Check every value against the sheet before uploading it as correct values.`);
 };
+/* accuracy per template: where values are wrong, and whether they came from the box or from a fallback */
+const accSame = (p, k, g) => ENG.norm(val(p, k)) === ENG.norm(g[k]);
+API.tplLabel = p => p.tplId ? (tplName(p.tplId) || 'Template ' + p.tplId) : 'No template (read by labels)';
+API.accByTemplate = () => {
+  const by = new Map();
+  for (const p of S.pages) {
+    const g = S.truth[p.id]; if (!g) continue;
+    const key = p.tplId || 0;
+    if (!by.has(key)) by.set(key, { name: API.tplLabel(p), pages: 0, per: Object.fromEntries(ACC_FIELDS.map(k => [k, [0, 0]])), ok: 0, tot: 0 });
+    const R = by.get(key); R.pages++;
+    for (const k of ACC_FIELDS) { if (g[k] == null) continue; const c = accSame(p, k, g) ? 1 : 0; R.per[k][0] += c; R.per[k][1]++; R.ok += c; R.tot++; }
+  }
+  return [...by.values()].sort((a, b) => b.pages - a.pages);
+};
+API.accTplHTML = () => {
+  const T = API.accByTemplate(); if (!T.length) return '';
+  const cell = ([c, t]) => !t ? '<td class="n">—</td>' : `<td class="n" style="${c / t < .95 ? 'color:var(--amb,#a2600d);font-weight:600' : ''}" title="${c} of ${t} correct">${Math.round(c / t * 100)}%</td>`;
+  return `<h3 style="margin:14px 0 4px;font-size:14px">By template</h3><p class="sub" style="margin:0 0 6px">Below 95% is shown in amber. Settings > Correct values > Download differences lists every wrong value and where it was read from.</p><div class="tw"><table><thead><tr><th>Template</th><th class="n">Pages</th>${ACC_FIELDS.map(k => `<th class="n">${esc(k)}</th>`).join('')}<th class="n">All</th></tr></thead><tbody>${T.map(R => `<tr><td>${esc(R.name)}</td><td class="n">${R.pages}</td>${ACC_FIELDS.map(k => cell(R.per[k])).join('')}${cell([R.ok, R.tot])}</tr>`).join('')}</tbody></table></div>`;
+};
+API.truthDiffs = () => {
+  const rows = [];
+  for (const p of S.pages) {
+    const g = S.truth[p.id]; if (!g) continue;
+    for (const k of ACC_FIELDS) if (g[k] != null && !accSame(p, k, g)) { const f = (p.fields || {})[k] || {}; rows.push([p.file, p.pageNo, API.tplLabel(p), k, String(val(p, k) ?? ''), g[k], f.src || '', f.conf != null ? Math.round(f.conf * 100) + '%' : '']); }
+  }
+  if (!Object.keys(S.truth).length) { toast('No page in the workspace has correct values yet'); return; }
+  if (!rows.length) { toast('No differences: every checked value matches its correct value'); return; }
+  download(`ExtractIQ_differences_${stamp()}.csv`, X.csv(['File', 'Page', 'Template', 'Field', 'Read', 'Correct', 'Read from', 'Confidence'], rows), 'text/csv;charset=utf-8');
+  toast(`${rows.length} difference${rows.length === 1 ? '' : 's'} downloaded`);
+};
 API.truthHTML = () => {
   API.mapTruth();
   const sheets = new Set(API.truthRows.map(r => String(r.file).toLowerCase() + '\u0001' + r.page)).size, n = Object.keys(S.truth).length;
   return `<p class="sub">Correct values are what the sheets really say. Accuracy on the Overview compares them with what was read: ${ACC_FIELDS.join(', ')}. Upload a CSV with the columns <b>File, Page, Field, Value</b>, one row per value (Page is the sheet number in the PDF, from 1). Uploading again replaces the whole set.</p>
   <div class="panel" style="max-width:760px;display:grid;gap:12px"><div><b>${API.truthRows.length.toLocaleString()}</b> values for <b>${sheets}</b> sheet${sheets === 1 ? '' : 's'} ${API.on && API.measureOn ? 'saved on the local server' : '<span style="color:var(--red)">not saved: ' + (API.on ? 'run db/patch_2026-12-14_truth_synonyms_bench.sql' : 'the local server is not connected') + '</span>'} · <b>${n}</b> of the pages in the workspace have correct values</div>
-  <div class="row"><label class="btn pri">Upload CSV<input type="file" id="gtUp" accept=".csv,text/csv" hidden></label><button class="btn" id="gtTpl" title="A CSV of the loaded pages with what was read. Correct it by hand, then upload it">Download a CSV to fill in</button><button class="btn" id="gtClr" style="color:var(--red);border-color:var(--red)" ${API.truthRows.length ? '' : 'disabled'}>Clear correct values</button></div></div>`;
+  <div class="row"><label class="btn pri">Upload CSV<input type="file" id="gtUp" accept=".csv,text/csv" hidden></label><button class="btn" id="gtTpl" title="A CSV of the loaded pages with what was read. Correct it by hand, then upload it">Download a CSV to fill in</button><button class="btn" id="gtDiff" title="Every value that differs from its correct value, with the template and where it was read from" ${n ? '' : 'disabled'}>Download differences</button><button class="btn" id="gtClr" style="color:var(--red);border-color:var(--red)" ${API.truthRows.length ? '' : 'disabled'}>Clear correct values</button></div></div>`;
 };
 
 /* Settings > Search synonyms: editable when the server keeps them */
@@ -3089,7 +3142,7 @@ API.benchTable = acc => {
 
 /* ---------- events for the new parts ---------- */
 view.addEventListener('click', e => {
-  const t = e.target.closest('[data-regsrc],[data-rdw],[data-rutab],[data-ruadd],[data-rudel],[data-syadd],[data-sydel],[data-bnadd],[data-bndel],#rdbX,#rdbP,#rdbA,#rdbC,#rdbR,#ruSave,#ruReload,#sySave,#syUndo,#bnSave,#bnUndo,#gtTpl,#gtClr'); if (!t) return;
+  const t = e.target.closest('[data-regsrc],[data-rdw],[data-rutab],[data-ruadd],[data-rudel],[data-syadd],[data-sydel],[data-bnadd],[data-bndel],#rdbX,#rdbP,#rdbA,#rdbC,#rdbR,#ruSave,#ruReload,#sySave,#syUndo,#bnSave,#bnUndo,#gtTpl,#gtClr,#gtDiff'); if (!t) return;
   const d = t.dataset;
   if (d.syadd) { SY.rows.push({ term: '', alts: '' }); render(); const i = document.querySelectorAll('[data-sy$="|term"]'); if (i.length) i[i.length - 1].focus(); return; }
   if (d.sydel != null) { SY.rows.splice(+d.sydel, 1); render(); return; }
@@ -3101,6 +3154,7 @@ view.addEventListener('click', e => {
   if (t.id === 'bnUndo') { BN.rows = null; BN.msg = ''; render(); return; }
   if (t.id === 'gtTpl') { API.truthTemplate(); return; }
   if (t.id === 'gtClr') { API.clearTruth(); return; }
+  if (t.id === 'gtDiff') { API.truthDiffs(); return; }
   if (d.regsrc) { RG.src = d.regsrc; if (d.regsrc === 'db') RG.rows = null; render(); return; }
   if (d.rdw) { API.regHistory(+d.rdw); return; }
   if (d.rutab) { RU.tab = d.rutab; document.querySelectorAll('#ruTabs button').forEach(b => b.classList.toggle('on', b === t)); API.paintRules(); return; }

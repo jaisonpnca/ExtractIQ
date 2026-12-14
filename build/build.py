@@ -80,6 +80,8 @@ s = s[:ai_start] + ('<div class="panel" style="max-width:620px"><h3 style="margi
 rep("`<p class=\"sub\">Upload a CSV of correct values (File, Page, Field, Value) to measure accuracy. ${Object.keys(S.truth).length} sample pages have correct values loaded.</p><label class=\"btn\">Upload CSV<input type=\"file\" id=\"gt\" accept=\".csv\" hidden></label>`",
     "(ST === 'bench' ? API.benchHTML() : API.truthHTML())")
 rep("  : ST === 'synonyms' ? `", "  : ST === 'synonyms' && API.measureOn ? API.synHTML()\n  : ST === 'synonyms' ? `")
+# overview accuracy: a table by template under the bars by field
+rep("<div class=\"n\">${pct(v)}</div></div>`).join('')}</div>", "<div class=\"n\">${pct(v)}</div></div>`).join('')}${API.accTplHTML()}</div>")
 # overview benchmark: the saved runs, and the placeholder note only while a figure is not measured
 rep('<p class="sub">Fill in with the measured runs on Day 6</p>', '<p class="sub">${API.benchSub()}</p>')
 rep("<thead><tr><th>Method</th><th class=\"n\">Minutes</th><th class=\"n\">Fields correct</th></tr></thead><tbody>${S.bench.map(b => `<tr><td>${esc(b.m)}</td><td class=\"n\">${b.min}</td><td class=\"n\">${b.m === 'ExtractIQ' ? pct(acc.all) : b.acc}</td></tr>`).join('')}</tbody>",
