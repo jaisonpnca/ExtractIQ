@@ -76,7 +76,8 @@ button,input,select,textarea{font:inherit;color:inherit}
 .p-ok{background:var(--oks);color:var(--ok)}.p-warn{background:var(--ambs);color:var(--amb)}.p-err{background:var(--reds);color:var(--red)}.p-info{background:var(--blues);color:var(--blue)}.p-mute{background:rgba(0,0,0,.05);color:var(--mute)}
 .tag{display:inline-block;font-size:11.5px;color:#c27a2c;background:rgba(255,236,214,.8);border:1px solid rgba(240,200,150,.8);border-radius:999px;padding:2px 10px;vertical-align:top}
 .sample{font-size:12px;color:var(--mute)}
-.toast{position:fixed;left:50%;bottom:24px;transform:translate(-50%,140px);background:rgba(21,21,21,.92);-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px);color:#fff;padding:12px 18px;border-radius:999px;display:flex;gap:14px;align-items:center;transition:transform .3s;z-index:60;max-width:calc(100% - 32px)}
+.toast{position:fixed;left:50%;bottom:24px;transform:translate(-50%,140px);background:rgba(21,21,21,.92);-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px);color:#fff;padding:12px 18px;border-radius:22px;display:flex;gap:14px;align-items:center;transition:transform .3s;z-index:60;width:max-content;max-width:min(880px,calc(100vw - 32px));box-sizing:border-box}
+.toast #tmsg{white-space:normal;overflow-wrap:anywhere;line-height:1.4;min-width:0;max-height:40vh;overflow:auto}.toast button{flex:none}
 .toast.show{transform:translate(-50%,0)}.toast button{background:none;border:0;color:#e3c78f;font-weight:600;cursor:pointer}
 .empty{border-radius:var(--r);padding:36px;text-align:center;color:var(--mute)}
 /* overview */
@@ -182,6 +183,10 @@ td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 .fr .mdi{height:32px;border:1px solid var(--line2);border-radius:999px;font-size:12px;background:#fff;padding:0 8px}
 .fr .lv{grid-column:2/5;font-size:14px;background:rgba(255,255,255,.7);border:1px solid var(--line);border-radius:12px;padding:7px 10px;line-height:1.45;overflow-wrap:anywhere;white-space:pre-wrap}
 .fr .lv.no{color:var(--mute);font-style:italic}.fr .fwarn{grid-column:2/5;font-size:12px;color:var(--red)}
+.fr .fset{grid-column:2/5;font-size:12.5px}.fr .fset summary{cursor:pointer;color:var(--mute);padding:2px 0}.fr .fset summary b{color:var(--gold);font-weight:600}
+.fr .fsb{display:grid;gap:8px;margin-top:6px}.fr .fsb label{display:grid;gap:3px;color:var(--ink)}.fr .fsb label span,.fr .fsb small{color:var(--mute);font-size:11.5px}
+.fr .fsb input:not([type=checkbox]){border:1px solid var(--line2);border-radius:10px;padding:6px 8px;font-size:13px;background:#fff;width:100%;box-sizing:border-box}
+.fr .fsb .fck{display:flex;align-items:center;gap:8px}.fr .fsb .fck input{width:16px;height:16px;margin:0;flex:none}
 .ic{border:0;background:none;cursor:pointer;color:var(--mute);width:32px;height:32px;border-radius:50%;display:grid;place-items:center}.ic:hover{background:var(--reds);color:var(--red)}
 .pgrp{padding:6px 2px 18px;margin-bottom:14px;border-bottom:1px solid var(--line);display:grid;gap:10px}.pgrp:last-child{border:0}
 .pgrp h4{margin:0;font:500 12px Inter;color:var(--mute);letter-spacing:.04em;text-transform:none}
@@ -1275,7 +1280,8 @@ const scope = () => S.pages.filter(p => !curP || p.projId === curP);
 const needRev = () => scope().filter(p => p.status === 'NeedsReview');
 function badges() { const r = needRev().length, el = $('#bRev'); if (el) { el.textContent = r || ''; el.style.display = r ? '' : 'none'; el.title = r + ' pages need review'; } }
 let undoFn = null, tt;
-function toast(m, u) { $('#tmsg').textContent = m; undoFn = u || null; $('#tundo').style.display = u ? '' : 'none'; $('#toast').classList.add('show'); clearTimeout(tt); tt = setTimeout(() => $('#toast').classList.remove('show'), 4500); }
+function toast(m, u) { $('#tmsg').textContent = m; undoFn = u || null; $('#tundo').style.display = u ? '' : 'none'; $('#toast').classList.add('show'); clearTimeout(tt); tt = setTimeout(() => $('#toast').classList.remove('show'), Math.min(12000, 4500 + String(m).length * 30)); }   /* long messages stay up longer */
+$('#toast').addEventListener('mouseenter', () => clearTimeout(tt)); $('#toast').addEventListener('mouseleave', () => { tt = setTimeout(() => $('#toast').classList.remove('show'), 2500); });   /* hover keeps a message on screen */
 $('#tundo').onclick = () => { if (undoFn) undoFn(); $('#toast').classList.remove('show'); render(); };
 const pill = (cls, t) => `<span class="pill ${cls}">${esc(t)}</span>`;
 const stPill = p => p.status === 'Verified' ? pill('p-ok', 'Verified') : p.status === 'Auto' ? pill('p-info', 'Auto-accepted') : p.quality === 'None' ? pill('p-err', 'No text') : pill('p-warn', 'Needs review');
@@ -1935,13 +1941,30 @@ function bindDesigner() {
     $('#dcount').textContent = t.fields.length;
     fl.innerHTML = t.fields.map((f, i) => { let v; if (f.mode === 'Table') { const T = ENG.findRevTable(p, S.revCfg, f.box); v = T && T.rows.length ? `${T.rows.length} revision rows · latest ${T.latest ? T.latest.rev : ''} · header found here\n` + T.value.join('\n') : 'Draw this box around the revision table header row (Rev · Description · Date · By). The table grows from there.'; } else { const r = ENG.boxText(p.words, f.box, f.mode); if (f.strip) r.v = ENG.stripLabel(r.v, f.syn || (fd(f.name) || {}).syn || f.name); v = Array.isArray(r.v) ? r.v.join('\n') : r.v; } const def = fd(f.name) || {}, ownPat = f.pattern || def.pattern; let pok = null; try { pok = ownPat && v ? new RegExp(ownPat).test(v) : null; } catch (e) { }
       const own = [f.syn ? 'labels' : '', f.pattern ? 'pattern' : '', f.strip ? 'label removed' : ''].filter(Boolean);
-      return `<div class="fr ${i === D.sel ? 'sel' : ''}" data-fi="${i}"><span class="dot" style="background:${COLORS[i % COLORS.length]}"></span><input class="nmi" data-ren="${i}" value="${esc(f.name)}" aria-label="Field name" list="fnl"><select class="mdi" data-mode="${i}" aria-label="Line mode" title="How lines inside the box are combined"><option ${f.mode === 'Join' ? 'selected' : ''} value="Join">Join</option><option ${f.mode === 'Lines' ? 'selected' : ''} value="Lines">Lines</option><option ${f.mode === 'List' ? 'selected' : ''} value="List">List</option><option ${f.mode === 'Table' ? 'selected' : ''} value="Table">Table</option></select><button class="ic" data-del="${i}" aria-label="Delete ${esc(f.name)}">✕</button>${own.length ? `<div class="sample" title="Settings for this layout only. Double-click the box to change them." style="grid-column:1/-1;margin:2px 0 0">This layout: ${own.join(' · ')}</div>` : ''}<div class="lv ${v ? '' : 'no'}">${v ? esc(v) : 'Nothing inside this box'}</div>${pok === false ? '<div class="fwarn">Pattern check failed</div>' : ''}</div>`; }).join('') + `<datalist id="fnl">${S.fieldDefs.map(f => `<option value="${esc(f.name)}">`).join('')}</datalist>` || '';
+      return `<div class="fr ${i === D.sel ? 'sel' : ''}" data-fi="${i}"><span class="dot" style="background:${COLORS[i % COLORS.length]}"></span><input class="nmi" data-ren="${i}" value="${esc(f.name)}" aria-label="Field name" list="fnl"><select class="mdi" data-mode="${i}" aria-label="Line mode" title="How lines inside the box are combined"><option ${f.mode === 'Join' ? 'selected' : ''} value="Join">Join</option><option ${f.mode === 'Lines' ? 'selected' : ''} value="Lines">Lines</option><option ${f.mode === 'List' ? 'selected' : ''} value="List">List</option><option ${f.mode === 'Table' ? 'selected' : ''} value="Table">Table</option></select><button class="ic" data-del="${i}" aria-label="Delete ${esc(f.name)}">✕</button><div class="lv ${v ? '' : 'no'}">${v ? esc(v) : 'Nothing inside this box'}</div>${pok === false ? '<div class="fwarn">Pattern check failed</div>' : ''}${f.mode === 'Table' ? '' : `
+      <details class="fset" data-fs="${i}" ${D.fsOpen && D.fsOpen.has(i) ? 'open' : ''}><summary>Settings for this layout${own.length ? ` <b>· ${own.join(' · ')}</b>` : ''}</summary><div class="fsb">
+        <label class="fck"><input type="checkbox" data-fstrip="${i}" ${f.strip ? 'checked' : ''}> Remove the label printed inside the box</label>
+        <label>Labels on this layout <span>separated by |</span><input data-fsyn="${i}" value="${esc(f.syn || '')}" placeholder="${esc(def.syn || f.name)}"></label>
+        <label>Pattern check <span>regular expression</span><input class="mono" data-fpat="${i}" value="${esc(f.pattern || '')}" placeholder="${esc(def.pattern || 'none')}"></label>
+        <small>Empty uses the shared setting in Settings &gt; Fields.</small></div></details>`}</div>`; }).join('') + `<datalist id="fnl">${S.fieldDefs.map(f => `<option value="${esc(f.name)}">`).join('')}</datalist>` || '';
     if (!t.fields.length) fl.innerHTML = '<div class="empty">No boxes yet. Click <b>+ Add box</b>, then drag on the sheet.</div>';
     const s = ENG.scoreTemplate(p, { ...t, kb: null }); $('#dsc').innerHTML = s.score ? `<div class="mscore"><b style="color:${s.score >= .8 ? 'var(--ok)' : 'var(--amb)'}">${s.score.toFixed(2)}</b><span class="sample">${s.found ?? 0} of ${t.anchors.length} labels found in their cells${s.shiftMm && (s.shiftMm[0] || s.shiftMm[1]) ? ` · shifted ${s.shiftMm[0]} / ${s.shiftMm[1]} mm` : ''} · ${s.score >= .8 ? 'auto-match' : s.score >= .5 ? 'suggested' : 'no match'}</span></div>` : '<span class="sample">Sheet size does not match this page</span>';
     V1.refreshRaw();
   };
   paintList();
   fl.addEventListener('click', e => { const d = e.target.closest('[data-del]'); if (d) { delField(+d.dataset.del); return; } const r = e.target.closest('[data-fi]'); if (r) { D.sel = +r.dataset.fi; V1.paint(); fl.querySelectorAll('.fr').forEach(x => x.classList.toggle('sel', x.dataset.fi === r.dataset.fi)); } });
+  /* settings for this layout, in each field card: keep the section open across repaints, save on change */
+  D.fsOpen = new Set();
+  fl.addEventListener('toggle', e => { const x = e.target.closest && e.target.closest('[data-fs]'); if (x) { if (x.open) D.fsOpen.add(+x.dataset.fs); else D.fsOpen.delete(+x.dataset.fs); } }, true);
+  fl.addEventListener('change', e => {
+    const ds = e.target.dataset; if (ds.fstrip == null && ds.fsyn == null && ds.fpat == null) return;
+    const i = +(ds.fstrip ?? ds.fsyn ?? ds.fpat), f = t.fields[i]; if (!f) return;
+    if (ds.fstrip != null) { if (e.target.checked) f.strip = true; else delete f.strip; }
+    if (ds.fsyn != null) { const v = e.target.value.split('|').map(x => x.trim()).filter(Boolean).join('|'); if (v) f.syn = v; else delete f.syn; }
+    if (ds.fpat != null) { const v = e.target.value.trim(); if (v) { try { new RegExp(v); } catch (er) { toast('Not saved: the pattern is not a valid regular expression. ' + er.message); e.target.focus(); return; } f.pattern = v; } else delete f.pattern; }
+    D.fsOpen.add(i); paintList();
+  });
+  fl.addEventListener('keydown', e => { if ((e.target.dataset.fsyn != null || e.target.dataset.fpat != null) && e.key === 'Enter') e.target.blur(); });
   fl.addEventListener('change', e => { const m = e.target.dataset.mode; if (m != null) { t.fields[+m].mode = e.target.value; paintList(); } const rn = e.target.dataset.ren; if (rn != null) { const n = e.target.value.trim(); if (!n) { e.target.value = t.fields[+rn].name; return; } t.fields[+rn].name = n; ensureField(n, t.fields[+rn].mode); V1.paint(); paintList(); toast('Renamed to ' + n); } });
   fl.addEventListener('keydown', e => { if (e.target.dataset.ren != null && e.key === 'Enter') e.target.blur(); });
   fl.addEventListener('mouseover', e => { const r = e.target.closest('[data-fi]'); ov.querySelectorAll('.bx').forEach(b => b.classList.toggle('hl', !!r && b.dataset.i === r.dataset.fi)); });
