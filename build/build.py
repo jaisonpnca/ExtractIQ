@@ -67,7 +67,7 @@ rep('<div id="wflags">${flagsHTML(p)}</div>', '<div id="wflags">${flagsHTML(p)}<
 
 # settings: drawing rules tab; AI comes in phase 2; projects are provisioned only
 rep("[['fields', 'Fields'], ['projects', 'Projects'], ['synonyms', 'Search synonyms'], ['revs', 'Revision table'], ['ai', 'AI'], ['truth', 'Correct values']]",
-    "[['fields', 'Fields'], ['rules', 'Drawing rules'], ['revs', 'Revision table'], ['synonyms', 'Search synonyms'], ['projects', 'Projects'], ['ai', 'AI'], ['truth', 'Correct values']]")
+    "[['fields', 'Fields'], ['rules', 'Drawing rules'], ['revs', 'Revision table'], ['synonyms', 'Search synonyms'], ['projects', 'Projects'], ['ai', 'AI'], ['truth', 'Correct values'], ['bench', 'Benchmark']]")
 rep("  : ST === 'ai' ? `", "  : ST === 'rules' ? API.rulesHTML()\n  : ST === 'ai' ? `")
 rep('<div class="row" style="margin-bottom:12px"><button class="btn pri" id="impCde">Import projects from CDE</button><span class="sample">Reads dbo.HubProjects (number and name) from the shared database</span></div>',
     '<p class="sub">Provisioned only: each page keeps the project number read from its drawing number. Matching to the projects table comes later.</p>')
@@ -76,6 +76,16 @@ ai_end = s.index("`\n  : `<p class=\"sub\">Upload a CSV of correct values", ai_s
 s = s[:ai_start] + ('<div class="panel" style="max-width:620px"><h3 style="margin:0 0 6px">AI comes in phase 2</h3>'
                     '<p class="sample" style="margin:0">The connection to an AI model (local or company-approved) will be added next. '
                     'Until then everything runs on rules, and nothing leaves this server.</p></div>') + s[ai_end:]
+# correct values, search synonyms and benchmark runs are saved on the server (patch_2026-12-14); the tab bodies come from sync.js
+rep("`<p class=\"sub\">Upload a CSV of correct values (File, Page, Field, Value) to measure accuracy. ${Object.keys(S.truth).length} sample pages have correct values loaded.</p><label class=\"btn\">Upload CSV<input type=\"file\" id=\"gt\" accept=\".csv\" hidden></label>`",
+    "(ST === 'bench' ? API.benchHTML() : API.truthHTML())")
+rep("  : ST === 'synonyms' ? `", "  : ST === 'synonyms' && API.measureOn ? API.synHTML()\n  : ST === 'synonyms' ? `")
+# overview benchmark: the saved runs, and the placeholder note only while a figure is not measured
+rep('<p class="sub">Fill in with the measured runs on Day 6</p>', '<p class="sub">${API.benchSub()}</p>')
+rep("<thead><tr><th>Method</th><th class=\"n\">Minutes</th><th class=\"n\">Fields correct</th></tr></thead><tbody>${S.bench.map(b => `<tr><td>${esc(b.m)}</td><td class=\"n\">${b.min}</td><td class=\"n\">${b.m === 'ExtractIQ' ? pct(acc.all) : b.acc}</td></tr>`).join('')}</tbody>",
+    "${API.benchTable(acc)}")
+rep('Benchmark minutes are placeholders until the measured runs." :',
+    "\" + (API.benchPlaceholder() ? 'Benchmark minutes are placeholders until the measured runs.' : '') :")
 rep("standalone · files stored in a local folder", "local server · files and data stay on this server · developed and owned by Jaison Pallivilayil Raju")
 
 # workspace: Clear button at the top, next to Choose files / Choose folder (the register itself has no clear button)

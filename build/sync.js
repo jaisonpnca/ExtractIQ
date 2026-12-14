@@ -80,8 +80,10 @@ API.boot = async () => {
     S.templates.forEach(t => API.tplSent.set(t.id, JSON.stringify(t)));
     API.fdSent = JSON.stringify(S.fieldDefs); API.rvSent = JSON.stringify(S.revCfg);
     S.batches.forEach(b => API.batchSent.set(b.id, JSON.stringify(b)));
+    API.loadMeasure(cfg.measure);
     const list = await API.req('GET', '/pages');
     for (const x of list) { const p = API.hydrate(x); if (p) S.pages.push(p); }
+    API.mapTruth();
     S.pages.forEach(p => API.sent.set(p.id, API.sig(p)));
     seq = Math.max(seq, ...S.pages.map(p => p.id + 1), ...S.templates.map(t => (+t.id || 0) + 1));
     S.log.unshift([`Loaded ${S.pages.length} page${S.pages.length === 1 ? '' : 's'} and ${S.templates.length} template${S.templates.length === 1 ? '' : 's'} from the local server`, 'ExtractIQ', now()]);
@@ -107,6 +109,7 @@ API.flush = async () => {
     { const s = JSON.stringify(S.fieldDefs); if (s !== API.fdSent) { API.show('saving'); await API.req('PUT', '/fielddefs', S.fieldDefs); API.fdSent = s; } }
     { const s = JSON.stringify(S.revCfg); if (s !== API.rvSent) { await API.req('PUT', '/settings', { 'RevTable.MaxRows': String(S.revCfg.max), 'RevTable.RevLabels': S.revCfg.rev, 'RevTable.DescLabels': S.revCfg.desc, 'RevTable.DateLabels': S.revCfg.date, 'RevTable.ByLabels': S.revCfg.by }); API.rvSent = s; } }
     for (const t of S.templates) { const s = JSON.stringify(t); if (API.tplSent.get(t.id) !== s) { API.show('saving'); await API.req('PUT', '/templates/' + t.id, t); API.tplSent.set(t.id, s); } }
+    if (API.measureOn) { const s = JSON.stringify(S.synonyms); if (s !== API.synSent) { await API.req('PUT', '/synonyms', API.synRows(S.synonyms)); API.synSent = s; } }   // e.g. synonyms merged by a template import
 
     const todo = S.pages.filter(p => { if (!p.docId) return false; const s = API.sig(p); return (API.sent.get(p.id) !== s && API.failed.get(p.id) !== s) || (p.cellLines && !API.linesSent.has(p.id)); });
     let i = 0;
@@ -189,6 +192,7 @@ API.ensureRaw = async ps => {
   readFiles = async files => {
     API.dup = []; API.rep = [];
     await _readFiles(files);
+    API.mapTruth();
     if (API.rep.length) { const n = API.rep.length; setTimeout(() => toast(`${n} file${n === 1 ? '' : 's'} replaced the copy already on the server: ${API.rep.slice(0, 3).join(', ')}${n > 3 ? '…' : ''}`), 2200); }
     if (API.dup.length) { const n = API.dup.length; setTimeout(() => toast(`${n} file${n === 1 ? ' was' : 's were'} already on the server and skipped: ${API.dup.slice(0, 3).join(', ')}${n > 3 ? '…' : ''}`), 2800); }
     API.kick();
@@ -410,10 +414,188 @@ API.refreshIntel = async () => {
   RG.rows = null;
 };
 
+/* ---------- measuring: correct values, search synonyms, benchmark runs (saved on the server) ---------- */
+API.measureOn = false;   // false when the database has not had patch_2026-12-14 yet
+API.truthRows = [];      // [{ file, page, field, value }] as saved
+API.synSent = '';
+const SY = { rows: null, msg: '' };   // Search synonyms editor: working copy
+const BN = { rows: null, msg: '' };   // Benchmark editor: working copy
+const ACC_FIELDS = ['Drawing Number', 'Title', 'Revision', 'Stage', 'Scale'];   // the fields accuracy() measures
+
+API.loadMeasure = M => {
+  API.measureOn = !!M;
+  if (M) {
+    for (const k of Object.keys(S.synonyms)) delete S.synonyms[k];
+    for (const x of M.synonyms || []) S.synonyms[x.term] = x.alts || [];
+    S.bench = (M.bench || []).map(API.benchIn);
+    API.truthRows = M.truth || [];
+  } else setTimeout(() => toast('Correct values, search synonyms and benchmark runs can\'t be saved yet: run db/patch_2026-12-14_truth_synonyms_bench.sql on the database.'), 900);
+  API.synSent = JSON.stringify(S.synonyms);
+};
+API.benchIn = b => ({ m: b.method, pages: b.pages, min: +b.minutes, acc: b.acc == null ? null : +b.acc, edits: b.edits == null ? null : +b.edits, note: b.note || '' });
+API.synRows = obj => Object.entries(obj).map(([term, alts]) => ({ term, alts }));
+
+/* correct values are kept by file name and page number; S.truth (page id → field → value) is rebuilt from them */
+API.mapTruth = () => {
+  const names = Object.fromEntries(S.fieldDefs.map(f => [f.name.toLowerCase(), f.name])), by = new Map();
+  for (const r of API.truthRows) {
+    const k = String(r.file).toLowerCase() + '\u0001' + r.page;
+    if (!by.has(k)) by.set(k, {});
+    by.get(k)[names[String(r.field).toLowerCase()] || r.field] = r.value;
+  }
+  for (const k of Object.keys(S.truth)) delete S.truth[k];
+  for (const p of S.pages) { const g = by.get(String(p.file || '').toLowerCase() + '\u0001' + p.pageNo); if (g) S.truth[p.id] = g; }
+  return by.size;
+};
+{ const _d = V.dashboard; V.dashboard = () => { API.mapTruth(); return _d(); }; }
+
+/* a small CSV reader: quoted values, "" inside quotes, line breaks inside quotes, comma or semicolon */
+API.parseCsv = text => {
+  text = String(text).replace(/^﻿/, '');
+  const first = text.split(/\r?\n/, 1)[0], sep = !first.includes(',') && first.includes(';') ? ';' : ',';
+  const rows = []; let row = [], cell = '', q = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (q) { if (ch === '"') { if (text[i + 1] === '"') { cell += '"'; i++; } else q = false; } else cell += ch; }
+    else if (ch === '"') q = true;
+    else if (ch === sep) { row.push(cell); cell = ''; }
+    else if (ch === '\n' || ch === '\r') { if (ch === '\r' && text[i + 1] === '\n') i++; row.push(cell); rows.push(row); row = []; cell = ''; }
+    else cell += ch;
+  }
+  if (cell !== '' || row.length) { row.push(cell); rows.push(row); }
+  return rows.filter(r => r.some(c => c.trim() !== ''));
+};
+API.truthFromCsv = text => {
+  const R = API.parseCsv(text); if (!R.length) throw new Error('the file is empty');
+  const h = R[0].map(x => x.trim().toLowerCase()), ix = ['file', 'page', 'field', 'value'].map(k => h.indexOf(k));
+  let body = R.slice(1), line0 = 2;
+  if (ix.some(i => i < 0)) {
+    if (h.some(x => ['file', 'page', 'field', 'value'].includes(x))) throw new Error('the header row must have the columns File, Page, Field and Value');
+    ix.splice(0, 4, 0, 1, 2, 3); body = R; line0 = 1;   // no header row: the columns are in that order
+  }
+  return body.map((r, n) => {
+    const file = String(r[ix[0]] || '').trim().split(/[\\/]/).pop(), ps = String(r[ix[1]] || '').trim(), field = String(r[ix[2]] || '').trim();
+    if (!file) throw new Error(`line ${n + line0}: File is empty`);
+    if (!/^\d+$/.test(ps) || +ps < 1) throw new Error(`line ${n + line0}: Page must be a whole number from 1 (found "${ps}")`);
+    if (!field) throw new Error(`line ${n + line0}: Field is empty`);
+    return { file, page: +ps, field, value: String(r[ix[3]] ?? '').trim() };
+  });
+};
+API.uploadTruth = async f => {
+  let rows;
+  try { rows = API.truthFromCsv(await f.text()); } catch (e) { toast('The CSV was not loaded: ' + e.message); return; }
+  if (API.on && API.measureOn) {
+    try { await API.req('PUT', '/truth', rows); } catch (e) { toast('Correct values not saved: ' + e.message); return; }
+  }
+  API.truthRows = rows; API.mapTruth();
+  const sheets = new Set(rows.map(r => r.file.toLowerCase() + '\u0001' + r.page)).size, n = Object.keys(S.truth).length;
+  S.log.unshift([`Correct values loaded: ${rows.length} values for ${sheets} sheets`, 'You', now()]);
+  render();
+  toast(`${rows.length} correct values for ${sheets} sheet${sheets === 1 ? '' : 's'}${API.on && API.measureOn ? ' saved' : ' loaded (not saved: the server is not ready)'} · ${n} page${n === 1 ? '' : 's'} in the workspace ${n === 1 ? 'has' : 'have'} correct values now`);
+};
+API.clearTruth = async () => {
+  if (!API.truthRows.length) { toast('No correct values to clear'); return; }
+  if (!confirm(`Remove all ${API.truthRows.length} correct values? Accuracy on the Overview will be empty until a CSV is uploaded again.`)) return;
+  if (API.on && API.measureOn) { try { await API.req('DELETE', '/truth'); } catch (e) { toast('Not cleared: ' + e.message); return; } }
+  API.truthRows = []; API.mapTruth(); render(); toast('Correct values cleared');
+};
+/* a CSV of the loaded pages, filled in with what was read, to correct by hand and upload again */
+API.truthTemplate = () => {
+  const ps = S.pages.filter(p => p.quality !== 'None'); if (!ps.length) { toast('No pages loaded'); return; }
+  const rows = [];
+  for (const p of ps) for (const k of ACC_FIELDS) { const v = val(p, k); rows.push([p.file, p.pageNo, k, Array.isArray(v) ? v.join(' ') : String(v ?? '')]); }
+  download(`ExtractIQ_correct_values_${stamp()}.csv`, X.csv(['File', 'Page', 'Field', 'Value'], rows), 'text/csv;charset=utf-8');
+  toast(`${rows.length} rows downloaded. Check every value against the sheet before uploading it as correct values.`);
+};
+API.truthHTML = () => {
+  API.mapTruth();
+  const sheets = new Set(API.truthRows.map(r => String(r.file).toLowerCase() + '\u0001' + r.page)).size, n = Object.keys(S.truth).length;
+  return `<p class="sub">Correct values are what the sheets really say. Accuracy on the Overview compares them with what was read: ${ACC_FIELDS.join(', ')}. Upload a CSV with the columns <b>File, Page, Field, Value</b>, one row per value (Page is the sheet number in the PDF, from 1). Uploading again replaces the whole set.</p>
+  <div class="panel" style="max-width:760px;display:grid;gap:12px"><div><b>${API.truthRows.length.toLocaleString()}</b> values for <b>${sheets}</b> sheet${sheets === 1 ? '' : 's'} ${API.on && API.measureOn ? 'saved on the local server' : '<span style="color:var(--red)">not saved: ' + (API.on ? 'run db/patch_2026-12-14_truth_synonyms_bench.sql' : 'the local server is not connected') + '</span>'} · <b>${n}</b> of the pages in the workspace have correct values</div>
+  <div class="row"><label class="btn pri">Upload CSV<input type="file" id="gtUp" accept=".csv,text/csv" hidden></label><button class="btn" id="gtTpl" title="A CSV of the loaded pages with what was read. Correct it by hand, then upload it">Download a CSV to fill in</button><button class="btn" id="gtClr" style="color:var(--red);border-color:var(--red)" ${API.truthRows.length ? '' : 'disabled'}>Clear correct values</button></div></div>`;
+};
+
+/* Settings > Search synonyms: editable when the server keeps them */
+API.synHTML = () => {
+  if (!SY.rows) SY.rows = Object.entries(S.synonyms).map(([term, alts]) => ({ term, alts: alts.join(', ') }));
+  return `<p class="sub">Search treats these as the same thing. Towers and levels (T01, TOWER 1, L26) are expanded automatically. Separate the other words with commas.</p><div class="panel" style="padding:6px 10px;max-width:980px"><div class="tw set"><table class="fdt"><thead><tr><th>Term</th><th>Also matches</th><th></th></tr></thead><tbody>${SY.rows.map((r, i) => `<tr><td><input data-sy="${i}|term" value="${esc(r.term)}" style="width:220px" aria-label="Term"></td><td><input data-sy="${i}|alts" value="${esc(r.alts)}" style="width:560px" aria-label="Also matches"></td><td><button class="ic" data-sydel="${i}" aria-label="Remove row" title="Remove">✕</button></td></tr>`).join('')}</tbody></table></div><button class="btn sm" data-syadd="1" style="margin:8px 0 4px">+ Add term</button></div>
+  <div class="row" style="margin-top:12px"><button class="btn pri" id="sySave">Save synonyms</button><button class="btn" id="syUndo">Undo changes</button><span class="sample" id="syMsg">${esc(SY.msg)}</span></div>`;
+};
+API.saveSyn = async () => {
+  const obj = {}, msg = t => { SY.msg = t; const m = $('#syMsg'); if (m) m.textContent = t; };
+  for (const [i, r] of SY.rows.entries()) {
+    const term = String(r.term || '').trim().toUpperCase(), alts = [...new Set(String(r.alts || '').split(/[,|]/).map(x => x.trim().toUpperCase()).filter(x => x && x !== term))];
+    if (!term && !alts.length) continue;
+    if (!term) { msg(`Row ${i + 1}: the term is empty.`); return; }
+    if (!alts.length) { msg(`Row ${i + 1}: ${term} has nothing it also matches.`); return; }
+    if (obj[term]) { msg(`Row ${i + 1}: ${term} is listed twice.`); return; }
+    obj[term] = alts;
+  }
+  try {
+    msg('Saving…');
+    await API.req('PUT', '/synonyms', API.synRows(obj));
+    for (const k of Object.keys(S.synonyms)) delete S.synonyms[k];
+    Object.assign(S.synonyms, obj); API.synSent = JSON.stringify(S.synonyms);
+    SY.rows = null; SY.msg = ''; render(); toast(`${Object.keys(obj).length} search terms saved`);
+  } catch (e) { msg('Not saved: ' + e.message); }
+};
+
+/* Settings > Benchmark: the measured runs on the Overview */
+const BN_COLS = [['m', 'Method', 220], ['pages', 'Pages', 70, 'num'], ['min', 'Minutes', 80, 'num'], ['acc', 'Fields correct %', 110, 'num'], ['edits', 'Edits per page', 100, 'num'], ['note', 'Note', 260]];
+API.benchHTML = () => {
+  if (!API.measureOn) return `<p class="sub">Benchmark runs can't be saved yet. ${API.on ? 'Run db/patch_2026-12-14_truth_synonyms_bench.sql on the database, then reload this page.' : 'The local server is not connected.'}</p>`;
+  if (!BN.rows) BN.rows = S.bench.map(b => ({ ...b }));
+  return `<p class="sub">One row per method, measured on the same set of PDFs: minutes from upload to the last accepted sheet, the share of fields correct with no edit, and edits per page. Leave Fields correct empty on the ExtractIQ row to show the live accuracy from the correct values. A note of "placeholder" marks a figure that is not measured yet; it is removed when you change the figures.</p>
+  <div class="panel" style="padding:6px 10px;max-width:1000px"><div class="tw set"><table class="fdt"><thead><tr>${BN_COLS.map(c => `<th>${c[1]}</th>`).join('')}<th></th></tr></thead><tbody>${BN.rows.map((r, i) => `<tr>${BN_COLS.map(c => `<td><input data-bn="${i}|${c[0]}" value="${esc(r[c[0]] ?? '')}" style="width:${c[2]}px" ${c[3] ? 'inputmode="decimal"' : ''} aria-label="${c[1]}"></td>`).join('')}<td><button class="ic" data-bndel="${i}" aria-label="Remove row" title="Remove">✕</button></td></tr>`).join('')}</tbody></table></div><button class="btn sm" data-bnadd="1" style="margin:8px 0 4px">+ Add run</button></div>
+  <div class="row" style="margin-top:12px"><button class="btn pri" id="bnSave">Save benchmark</button><button class="btn" id="bnUndo">Undo changes</button><span class="sample" id="bnMsg">${esc(BN.msg)}</span></div>`;
+};
+API.saveBench = async () => {
+  const msg = t => { BN.msg = t; const m = $('#bnMsg'); if (m) m.textContent = t; };
+  const out = [];
+  try {
+    for (const [i, r] of BN.rows.entries()) {
+      const num = (v, label, whole) => { const s = String(v ?? '').trim().replace(/%$/, ''); if (s === '') return null; const n = Number(s); if (!isFinite(n) || n < 0 || (whole && !Number.isInteger(n))) throw new Error(`Row ${i + 1}: ${label} must be a ${whole ? 'whole ' : ''}number of 0 or more.`); return n; };
+      const method = String(r.m || '').trim(), pages = num(r.pages, 'Pages', true), minutes = num(r.min, 'Minutes');
+      if (!method && pages == null && minutes == null) continue;
+      if (!method) throw new Error(`Row ${i + 1}: the method is empty.`);
+      if (!pages) throw new Error(`Row ${i + 1}: Pages must be a whole number from 1.`);
+      if (minutes == null) throw new Error(`Row ${i + 1}: Minutes is empty.`);
+      const acc = num(r.acc, 'Fields correct'); if (acc != null && acc > 100) throw new Error(`Row ${i + 1}: Fields correct is a percentage from 0 to 100.`);
+      out.push({ method, pages, minutes, acc, edits: num(r.edits, 'Edits per page'), note: String(r.note || '').trim() });
+    }
+  } catch (e) { msg(e.message); return; }
+  try {
+    msg('Saving…');
+    await API.req('PUT', '/benchmarks', out);
+    S.bench = out.map(API.benchIn); BN.rows = null; BN.msg = '';
+    S.log.unshift([`Benchmark saved: ${out.length} run${out.length === 1 ? '' : 's'}`, 'You', now()]);
+    render(); toast('Benchmark saved. The Overview shows the new figures.');
+  } catch (e) { msg('Not saved: ' + e.message); }
+};
+/* the benchmark panel on the Overview */
+API.benchPlaceholder = () => !API.measureOn || !S.bench.length || S.bench.some(b => /placeholder/i.test(b.note || ''));
+API.benchSub = () => API.benchPlaceholder() ? 'Placeholder figures until the measured runs are entered in Settings > Benchmark' : `Measured runs · ${S.bench.map(b => b.pages).filter((v, i, a) => a.indexOf(v) === i).join(' / ')} PDFs`;
+API.benchTable = acc => {
+  const isNum = v => typeof v === 'number' && isFinite(v), fmt = v => isNum(v) ? String(Math.round(v * 100) / 100) : '—';
+  const live = acc && acc.all != null ? Math.round(acc.all * 100) + '% <span class="sample">live</span>' : '—';
+  return `<thead><tr><th>Method</th><th class="n">Pages</th><th class="n">Minutes</th><th class="n">Fields correct</th><th class="n">Edits per page</th></tr></thead><tbody>${S.bench.map(b => `<tr><td>${esc(b.m)}${/placeholder/i.test(b.note || '') ? ' <span class="sample">placeholder</span>' : ''}</td><td class="n">${esc(b.pages ?? '')}</td><td class="n">${fmt(b.min)}</td><td class="n">${isNum(b.acc) ? fmt(b.acc) + '%' : b.m === 'ExtractIQ' ? live : '—'}</td><td class="n">${fmt(b.edits)}</td></tr>`).join('')
+    || '<tr><td colspan="5" class="sample">No runs yet: add them in Settings > Benchmark</td></tr>'}</tbody>`;
+};
+
 /* ---------- events for the new parts ---------- */
 view.addEventListener('click', e => {
-  const t = e.target.closest('[data-regsrc],[data-rdw],[data-rutab],[data-ruadd],[data-rudel],#rdbX,#rdbP,#rdbA,#rdbC,#rdbR,#ruSave,#ruReload'); if (!t) return;
+  const t = e.target.closest('[data-regsrc],[data-rdw],[data-rutab],[data-ruadd],[data-rudel],[data-syadd],[data-sydel],[data-bnadd],[data-bndel],#rdbX,#rdbP,#rdbA,#rdbC,#rdbR,#ruSave,#ruReload,#sySave,#syUndo,#bnSave,#bnUndo,#gtTpl,#gtClr'); if (!t) return;
   const d = t.dataset;
+  if (d.syadd) { SY.rows.push({ term: '', alts: '' }); render(); const i = document.querySelectorAll('[data-sy$="|term"]'); if (i.length) i[i.length - 1].focus(); return; }
+  if (d.sydel != null) { SY.rows.splice(+d.sydel, 1); render(); return; }
+  if (d.bnadd) { BN.rows.push({ m: '', pages: '', min: '', acc: '', edits: '', note: '' }); render(); return; }
+  if (d.bndel != null) { BN.rows.splice(+d.bndel, 1); render(); return; }
+  if (t.id === 'sySave') { API.saveSyn(); return; }
+  if (t.id === 'syUndo') { SY.rows = null; SY.msg = ''; render(); return; }
+  if (t.id === 'bnSave') { API.saveBench(); return; }
+  if (t.id === 'bnUndo') { BN.rows = null; BN.msg = ''; render(); return; }
+  if (t.id === 'gtTpl') { API.truthTemplate(); return; }
+  if (t.id === 'gtClr') { API.clearTruth(); return; }
   if (d.regsrc) { RG.src = d.regsrc; if (d.regsrc === 'db') RG.rows = null; render(); return; }
   if (d.rdw) { API.regHistory(+d.rdw); return; }
   if (d.rutab) { RU.tab = d.rutab; document.querySelectorAll('#ruTabs button').forEach(b => b.classList.toggle('on', b === t)); API.paintRules(); return; }
@@ -431,9 +613,15 @@ view.addEventListener('input', e => {
   const t = e.target;
   if (t.id === 'rdq') { RG.q = t.value; API.paintRegDb(); return; }
   if (t.id === 'ruTest') { RU.test = t.value; API.ruTest(); return; }
+  if (t.dataset && t.dataset.sy) { const [i, k] = t.dataset.sy.split('|'); SY.rows[+i][k] = t.value; return; }
+  if (t.dataset && t.dataset.bn) {
+    const [i, k] = t.dataset.bn.split('|'), r = BN.rows[+i]; r[k] = t.value;
+    if (k !== 'note' && k !== 'm' && /^placeholder$/i.test(String(r.note || '').trim())) { r.note = ''; const n = $(`[data-bn="${i}|note"]`); if (n) n.value = ''; }   // a changed figure is no longer a placeholder
+    return;
+  }
   if (t.dataset && t.dataset.ru) { const [i, k] = t.dataset.ru.split('|'), c = RU_DEF[RU.tab].cols.find(x => x[0] === k); RU.data[RU.tab][+i][k] = c[3] === 'bool' ? t.checked : c[3] === 'int' ? (t.value.trim() === '' ? null : +t.value) : t.value; if (RU.tab === 'numberformats') API.ruTest(); }
 });
-view.addEventListener('change', e => { const t = e.target; if (t.id === 'rdw') { RG.win = t.value; API.paintRegDb(); return; } if (t.id === 'rdbt') { RG.bt = t.value; API.paintRegDb(); return; } if (t.id === 'rds') { RG.sort = t.value; API.paintRegDb(); return; } if (t.type === 'checkbox' && t.dataset && t.dataset.ru) { const [i, k] = t.dataset.ru.split('|'); RU.data[RU.tab][+i][k] = t.checked; } });
+view.addEventListener('change', e => { const t = e.target; if (t.id === 'gtUp') { const f = t.files && t.files[0]; t.value = ''; if (f) API.uploadTruth(f); return; } if (t.id === 'rdw') { RG.win = t.value; API.paintRegDb(); return; } if (t.id === 'rdbt') { RG.bt = t.value; API.paintRegDb(); return; } if (t.id === 'rds') { RG.sort = t.value; API.paintRegDb(); return; } if (t.type === 'checkbox' && t.dataset && t.dataset.ru) { const [i, k] = t.dataset.ru.split('|'); RU.data[RU.tab][+i][k] = t.checked; } });
 mo.addEventListener('click', e => { const b = e.target.closest('[data-rhopen]'); if (b) { e.stopPropagation(); openPage(+b.dataset.rhopen); } });
 
 /* a re-upload replaced a stored document: drop its pages here (the server already removed them and their register entries) */

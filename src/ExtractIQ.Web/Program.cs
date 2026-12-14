@@ -65,6 +65,7 @@ app.MapPagesApi();
 app.MapRegisterApi();
 app.MapWorkspaceApi();
 app.MapRulesApi();
+app.MapMeasureApi();
 
 app.Logger.LogInformation("ExtractIQ storage folder: {Root}", app.Services.GetRequiredService<StorageService>().Root);
 // open the app in the browser when it starts (Development only), so the Visual Studio start button and `dotnet run` both open it.

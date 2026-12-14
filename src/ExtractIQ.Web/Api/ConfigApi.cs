@@ -83,6 +83,11 @@ ORDER BY b.BatchId"))
             // batch numbers must never be reused, including those of batches that were cleared from the workspace
             var maxBatchNo = await c.ExecuteScalarAsync<int>("SELECT ISNULL(MAX(TRY_CAST(SUBSTRING(BatchKey, 3, 10) AS int)), 0) FROM xiq.Batches WHERE BatchKey LIKE N'B-%';");
 
+            // correct values, search synonyms, benchmark runs. A database without patch_2026-12-14 still loads, without them.
+            object? measure;
+            try { measure = await MeasureApi.LoadAsync(c); }
+            catch (Microsoft.Data.SqlClient.SqlException ex) when (ex.Number == 208) { measure = null; }   // 208: table not found
+
             return Results.Ok(new
             {
                 workspace = "ExtractIQ",
@@ -93,7 +98,8 @@ ORDER BY b.BatchId"))
                 batches,
                 settings,
                 nextId,
-                maxBatchNo
+                maxBatchNo,
+                measure
             });
         });
 
