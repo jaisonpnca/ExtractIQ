@@ -6,7 +6,7 @@ ExtractIQ reads drawing title blocks and revision tables from PDFs, checks them,
 |---|---|
 | `db/ExtractIQ_Database.sql` | Creates the `ExtractIQ` database (schema `xiq`) with seed data |
 | `src/ExtractIQ.Web` | ASP.NET Core .NET 10 app: the API plus the web page (`wwwroot/index.html`) |
-| `build/` | Source of the web page: the v3 app, the local-server layer (`sync.js`) and `build.py`, which joins them |
+| `build/` | Source of the web page: the v3 app, the local-server layer (`sync.js`) and `build.js` (Node), which joins them |
 | `docs/` | Workflow and drawing intelligence |
 
 ## 1. Set up the database (SSMS)
@@ -86,7 +86,7 @@ The dot at the bottom of the menu shows the state:
 `wwwroot/index.html` is generated, so don't edit it directly. Change `build/ExtractIQ_v3.html` or `build/sync.js`, then run:
 
 ```
-python build/build.py build/ExtractIQ_v3.html
+node build/build.js build/ExtractIQ_v3.html
 ```
 
 ## API (all local)

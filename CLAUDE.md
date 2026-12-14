@@ -12,9 +12,9 @@ This file merges the earlier planning documents with the code on that branch. Wh
 Start from branch JaisonWorkSpace/V1.1, not main. Check for newer commits first.
 Read sections 3 (decisions), 4 (architecture), 5 (current state) and 12 (remaining work) before changing anything.
 Do not edit src/ExtractIQ.Web/wwwroot/index.html. It is generated. Edit build/ExtractIQ_v3.html or build/sync.js, then run:
-python build/build.py build/ExtractIQ_v3.html
+node build/build.js build/ExtractIQ_v3.html
 
-build.py works by exact text replacement and fails if the text it expects in v3 has changed. Update build.py together with v3.
+build.js (Node, no Python needed) works by exact text replacement and fails if the text it expects in v3 has changed. Update build.js together with v3.
 
 Do not re-run db/ExtractIQ_Database.sql on a database with data. It drops and recreates the database. For schema changes, add db/patch_YYYY-MM-DD_name.sql and also update the main script.
 Follow the conventions in section 6.
@@ -91,7 +91,7 @@ ExtractIQ/
 ├─ build/
 │  ├─ ExtractIQ_v3.html      UI and ENG engine (source)
 │  ├─ sync.js                local-server layer (source)
-│  └─ build.py               joins them into wwwroot/index.html
+│  └─ build.js               joins them (Node) into wwwroot/index.html
 ├─ db/
 │  ├─ ExtractIQ_Database.sql
 │  ├─ patch_2026-12-10_register_recent.sql

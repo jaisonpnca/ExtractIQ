@@ -438,7 +438,7 @@ body.still .blob{animation-play-state:paused}
 .wg .gh{display:flex;align-items:center;gap:8px}.wg .gt{flex:1;font-weight:600;font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .wg .gn{font:500 12px Inter;background:rgba(0,0,0,.06);border-radius:999px;padding:1px 8px}
 .wg.col .chev{transform:rotate(-90deg)}.wg .ga .btn.sm{height:28px;padding:0 10px;font-size:11.5px}
-.gdot{width:9px;height:9px;border-radius:50%;flex:none;background:currentColor}
+.gdot{width:9px;height:9px;border-radius:50%;flex:none;background:currentColor}.gdot.p-logic{color:#b48a3c}
 .wg:hover{background:#fff}
 .empty-ws a{color:var(--goldd);font-weight:600;margin-left:4px}
 .wfoot .btn.sm{height:34px}
@@ -535,6 +535,12 @@ body.still .blob{animation-play-state:paused}
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
 <script>
 /* ===== ExtractIQ engine: pure functions, no DOM ===== */
+/* logic checks: the values were read correctly, but the drawing disagrees with itself or the register (revision dates out of
+   order, revision order, stage vs revision code, an older revision). They don't stop a page being auto-accepted; the page is
+   listed under "Logic review" in the workspace instead of "Needs review". */
+const LOGIC_CODES = new Set(['REV_ORDER', 'STAGE_REV', 'REV_OLDER']);
+const isLogic = f => !!f && (f.logic === true || LOGIC_CODES.has(f.code));
+const hasLogic = p => p.status === 'Auto' && (p.flags || []).concat(p.sflags || []).some(isLogic);
 const ENG = (() => {
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const median = a => { if (!a.length) return 0; const s = [...a].sort((x, y) => x - y), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
@@ -797,6 +803,18 @@ function revHeaders(words, cfg) {
   }
   return out;
 }
+/* a long description can run into the Date column (its last word starts past the column edge), giving "RCP) 03/12/2025".
+   When the date cell holds a date with other words around it, the words before the date go back to the description and the
+   words after it go to the By column (if there is one). Nothing is dropped. */
+function fixDateCell(o) {
+  const d = String(o.date || '').trim(); if (!d || DATE_RE.test(d)) return o;
+  const t = d.split(/\s+/), i = t.findIndex(x => DATE_RE.test(x)); if (i < 0) return o;
+  const before = t.slice(0, i).join(' '), after = t.slice(i + 1).join(' ');
+  if (before) o.desc = o.desc ? o.desc + ' ' + before : before;
+  o.date = t[i];
+  if (after) { if ('by' in o) o.by = o.by ? after + ' ' + o.by : after; else o.date += ' ' + after; }
+  return o;
+}
 /* read one table from its header */
 function readRevTable(words, hd, cfg) {
   const names = ['rev', 'desc', 'date', 'by'].slice(0, hd.cols.length), C = hd.cols;
@@ -811,7 +829,7 @@ function readRevTable(words, hd, cfg) {
   for (const w of cand.sort((a, b) => (a.y0 + a.y1) - (b.y0 + b.y1))) { const cy = (w.y0 + w.y1) / 2, l = lines.find(l => Math.abs(l.cy - cy) < Math.max(hd.h, w.y1 - w.y0) * 0.45); if (l) { l.ws.push(w); l.cy = (l.cy * (l.ws.length - 1) + cy) / l.ws.length; } else lines.push({ cy, ws: [w] }); }
   const hcy = (hd.y0 + hd.y1) / 2, up = lines.filter(l => l.cy < hcy).sort((a, b) => b.cy - a.cy), dn = lines.filter(l => l.cy > hcy).sort((a, b) => a.cy - b.cy);
   const isRow = l => { const cells = cellsOf(l); return (cells.rev && REVCODE_RE.test(cells.rev.toUpperCase())) || DATE_RE.test(cells.date || ''); };
-  const cellsOf = l => { const o = {}; names.forEach(n => o[n] = ''); for (const w of l.ws.sort((a, b) => a.x0 - b.x0)) { const c = colOf(w); if (c >= 0) o[names[c]] = (o[names[c]] ? o[names[c]] + ' ' : '') + w.t; } return o; };
+  const cellsOf = l => { const o = {}; names.forEach(n => o[n] = ''); for (const w of l.ws.sort((a, b) => a.x0 - b.x0)) { const c = colOf(w); if (c >= 0) o[names[c]] = (o[names[c]] ? o[names[c]] + ' ' : '') + w.t; } return fixDateCell(o); };
   const dirOk = arr => arr.length && Math.abs(arr[0].cy - hcy) < hd.h * 3.2 && (isRow(arr[0]) || (arr[1] && Math.abs(arr[1].cy - arr[0].cy) < hd.h * 3.2 && isRow(arr[1])));
   const dir = dirOk(up) && (!dirOk(dn) || Math.abs(up[0].cy - hcy) <= Math.abs(dn[0].cy - hcy)) ? 'up' : dirOk(dn) ? 'down' : null;
   const rows = [];
@@ -866,7 +884,7 @@ function revChecks(page, flags) {
   const old = T.rows.slice().sort((a, b) => a.order - b.order);
   for (let i = 1; i < old.length; i++) { const a = revRank(old[i - 1].rev), b = revRank(old[i].rev); if (a && b && a.fam === b.fam && b.n <= a.n) { flags.push({ code: 'REV_ORDER', sev: 'Warn', field: 'Revision History', msg: `Revision ${old[i].rev} comes after ${old[i - 1].rev}: the revision order looks wrong.` }); break; } }
   const bad = old.filter(r => r.date && parseDate(r.date) == null); if (bad.length) flags.push({ code: 'REV_DATE', sev: 'Warn', field: 'Revision History', msg: `Revision ${bad[0].rev}: "${bad[0].date}" is not a valid date (dd/mm/yyyy).` });
-  for (let i = 1; i < old.length; i++) { const a = parseDate(old[i - 1].date), b = parseDate(old[i].date); if (a != null && b != null && b < a) { flags.push({ code: 'REV_DATE', sev: 'Warn', field: 'Revision History', msg: `Revision ${old[i].rev} (${old[i].date}) is dated before revision ${old[i - 1].rev} (${old[i - 1].date}).` }); break; } }
+  for (let i = 1; i < old.length; i++) { const a = parseDate(old[i - 1].date), b = parseDate(old[i].date); if (a != null && b != null && b < a) { flags.push({ code: 'REV_DATE', sev: 'Warn', logic: true, field: 'Revision History', msg: `Revision ${old[i].rev} (${old[i].date}) is dated before revision ${old[i - 1].rev} (${old[i - 1].date}).` }); break; } }
   const cur = page.fields && page.fields['Revision'] && String(page.fields['Revision'].v || '').trim();
   if (cur && T.latest && T.latest.rev && cur.toUpperCase() !== String(T.latest.rev).toUpperCase()) flags.push({ code: 'REV_MATCH', sev: 'Error', field: 'Revision', msg: `Title block revision is ${cur} but the latest row in the revision table is ${T.latest.rev}.` });
 }
@@ -955,7 +973,7 @@ function checks(page, ctx) {
   page.flags = flags;
   const req = Object.values(f).filter(x => x.req);
   page.minConf = req.length ? Math.min(...req.map(x => x.conf)) : 0;
-  if (page.status !== 'Verified') page.status = page.quality === 'None' ? 'NeedsReview' : (page.minConf >= 0.9 && !flags.length) ? 'Auto' : 'NeedsReview';
+  if (page.status !== 'Verified') page.status = page.quality === 'None' ? 'NeedsReview' : (page.minConf >= 0.9 && !flags.some(x => !isLogic(x))) ? 'Auto' : 'NeedsReview';
 }
 
 /* auto-draft a template from an unmatched page */
@@ -1408,13 +1426,13 @@ V.dashboard = () => {
 };
 /* ---------- upload workspace: list · preview · data ---------- */
 const WS = { sel: null, filter: 'all', tf: 'all', batch: 'latest', q: '', sort: 'att', group: 'status', col: {}, fopen: false, big: false, hot: null, V: null, shownSel: null };
-const FIL = [['all', 'All'], ['NeedsReview', 'Needs review'], ['Auto', 'Auto-accepted'], ['Verified', 'Verified']];
+const FIL = [['all', 'All'], ['NeedsReview', 'Needs review'], ['Logic', 'Logic review'], ['Auto', 'Auto-accepted'], ['Verified', 'Verified']];
 const TFIL = [['all', 'All'], ['matched', 'Matched'], ['sug', 'Suggested'], ['none', 'No template'], ['notext', 'No text']];
 const tKey = p => p.quality === 'None' ? 'notext' : p.tplId ? (p.score >= .8 ? 'matched' : 'sug') : 'none';
 const PIX = { n: -1, m: new Map() }; const pageById = id => { if (PIX.n !== S.pages.length) { PIX.m = new Map(S.pages.map(p => [p.id, p])); PIX.n = S.pages.length; } let p = PIX.m.get(id); if (!p && !PIX.fresh) { PIX.m = new Map(S.pages.map(q => [q.id, q])); PIX.n = S.pages.length; PIX.fresh = true; queueMicrotask(() => { PIX.fresh = false; }); p = PIX.m.get(id); } return p; };   /* a miss rebuilds once per pass: a re-upload can remove and add the same number of pages */
 const curBatch = () => { if (WS.batch !== 'latest') return WS.batch; for (let i = S.batches.length - 1; i >= 0; i--) if (S.pages.some(p => p.batch === S.batches[i].id)) return S.batches[i].id; return 'all'; };
 const batchPages = () => { const b = curBatch(); return S.pages.filter(p => b === 'all' || p.batch === b); };
-const fOk = (p, f) => f === 'all' || p.status === f;
+const fOk = (p, f) => f === 'all' || (f === 'Logic' ? hasLogic(p) : p.status === f);
 const tOk = (p, f) => f === 'all' || tKey(p) === f;
 const qOk = p => { const q = WS.q.trim().toLowerCase(); return !q || (p.file + ' ' + val(p, 'Drawing Number') + ' ' + val(p, 'Title')).toLowerCase().includes(q); };
 function wsSorted() {
@@ -1498,7 +1516,8 @@ function itemHTML(p) {
 function groupsOf(ps) {
   const g = [];
   if (WS.group === 'status') {
-    for (const [k, l, cls] of [['NeedsReview', 'Needs review', 'p-warn'], ['Auto', 'Auto-accepted', 'p-info'], ['Verified', 'Verified', 'p-ok']]) { const x = ps.filter(p => p.status === k); if (x.length) g.push({ key: 's:' + k, k: 'st', st: k, label: l, cls, ps: x }); }
+    /* Logic review: auto-accepted pages whose values read fine but whose drawing data disagrees (e.g. revision dates out of order) */
+    for (const [k, l, cls] of [['NeedsReview', 'Needs review', 'p-warn'], ['Logic', 'Logic review', 'p-logic'], ['Auto', 'Auto-accepted', 'p-info'], ['Verified', 'Verified', 'p-ok']]) { const x = ps.filter(p => k === 'Logic' ? hasLogic(p) : k === 'Auto' ? p.status === 'Auto' && !hasLogic(p) : p.status === k); if (x.length) g.push({ key: 's:' + k, k: 'st', st: k, label: l, cls, ps: x }); }
     return g;
   }
   for (const t of S.templates) { const a = ps.filter(p => p.tplId === t.id && p.score >= .8), s2 = ps.filter(p => p.tplId === t.id && p.score < .8); if (a.length) g.push({ key: 'a:' + t.id, k: 'auto', t, ps: a }); if (s2.length) g.push({ key: 's:' + t.id, k: 'sug', t, ps: s2 }); }
@@ -1509,7 +1528,7 @@ function groupsOf(ps) {
 function groupHead(g) {
   const ids = g.ps.map(p => p.id).join(','), au = g.ps.filter(p => p.status === 'Auto').length, col = !!WS.col[g.key];
   let title, tag, acts = '';
-  if (g.k === 'st') { title = g.label; tag = `<span class="gdot ${g.cls}"></span>`; if (g.st === 'Auto') acts = `<button class="btn sm" data-gacc="${ids}">Accept all ${au}</button>`; }
+  if (g.k === 'st') { title = g.label; tag = `<span class="gdot ${g.cls}"></span>`; if (g.st === 'Auto' || g.st === 'Logic') acts = `<button class="btn sm" data-gacc="${ids}">Accept all ${au}</button>`; }
   else {
     title = g.t ? esc(g.t.name) + ' v' + g.t.ver : g.k === 'none' ? 'No template' : 'No text layer';
     tag = `<span class="gdot ${g.k === 'auto' ? 'p-ok' : g.k === 'sug' ? 'p-warn' : 'p-err'}"></span>`;

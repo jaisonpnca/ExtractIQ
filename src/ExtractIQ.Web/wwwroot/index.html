@@ -439,7 +439,7 @@ body.still .blob{animation-play-state:paused}
 .wg .gh{display:flex;align-items:center;gap:8px}.wg .gt{flex:1;font-weight:600;font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .wg .gn{font:500 12px Inter;background:rgba(0,0,0,.06);border-radius:999px;padding:1px 8px}
 .wg.col .chev{transform:rotate(-90deg)}.wg .ga .btn.sm{height:28px;padding:0 10px;font-size:11.5px}
-.gdot{width:9px;height:9px;border-radius:50%;flex:none;background:currentColor}
+.gdot{width:9px;height:9px;border-radius:50%;flex:none;background:currentColor}.gdot.p-logic{color:#b48a3c}
 .wg:hover{background:#fff}
 .empty-ws a{color:var(--goldd);font-weight:600;margin-left:4px}
 .wfoot .btn.sm{height:34px}
@@ -546,6 +546,12 @@ body.still .blob{animation-play-state:paused}
 <script src="lib/pdfjs/pdf.min.js"></script>
 <script>
 /* ===== ExtractIQ engine: pure functions, no DOM ===== */
+/* logic checks: the values were read correctly, but the drawing disagrees with itself or the register (revision dates out of
+   order, revision order, stage vs revision code, an older revision). They don't stop a page being auto-accepted; the page is
+   listed under "Logic review" in the workspace instead of "Needs review". */
+const LOGIC_CODES = new Set(['REV_ORDER', 'STAGE_REV', 'REV_OLDER']);
+const isLogic = f => !!f && (f.logic === true || LOGIC_CODES.has(f.code));
+const hasLogic = p => p.status === 'Auto' && (p.flags || []).concat(p.sflags || []).some(isLogic);
 const ENG = (() => {
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const median = a => { if (!a.length) return 0; const s = [...a].sort((x, y) => x - y), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
@@ -808,6 +814,18 @@ function revHeaders(words, cfg) {
   }
   return out;
 }
+/* a long description can run into the Date column (its last word starts past the column edge), giving "RCP) 03/12/2025".
+   When the date cell holds a date with other words around it, the words before the date go back to the description and the
+   words after it go to the By column (if there is one). Nothing is dropped. */
+function fixDateCell(o) {
+  const d = String(o.date || '').trim(); if (!d || DATE_RE.test(d)) return o;
+  const t = d.split(/\s+/), i = t.findIndex(x => DATE_RE.test(x)); if (i < 0) return o;
+  const before = t.slice(0, i).join(' '), after = t.slice(i + 1).join(' ');
+  if (before) o.desc = o.desc ? o.desc + ' ' + before : before;
+  o.date = t[i];
+  if (after) { if ('by' in o) o.by = o.by ? after + ' ' + o.by : after; else o.date += ' ' + after; }
+  return o;
+}
 /* read one table from its header */
 function readRevTable(words, hd, cfg) {
   const names = ['rev', 'desc', 'date', 'by'].slice(0, hd.cols.length), C = hd.cols;
@@ -822,7 +840,7 @@ function readRevTable(words, hd, cfg) {
   for (const w of cand.sort((a, b) => (a.y0 + a.y1) - (b.y0 + b.y1))) { const cy = (w.y0 + w.y1) / 2, l = lines.find(l => Math.abs(l.cy - cy) < Math.max(hd.h, w.y1 - w.y0) * 0.45); if (l) { l.ws.push(w); l.cy = (l.cy * (l.ws.length - 1) + cy) / l.ws.length; } else lines.push({ cy, ws: [w] }); }
   const hcy = (hd.y0 + hd.y1) / 2, up = lines.filter(l => l.cy < hcy).sort((a, b) => b.cy - a.cy), dn = lines.filter(l => l.cy > hcy).sort((a, b) => a.cy - b.cy);
   const isRow = l => { const cells = cellsOf(l); return (cells.rev && REVCODE_RE.test(cells.rev.toUpperCase())) || DATE_RE.test(cells.date || ''); };
-  const cellsOf = l => { const o = {}; names.forEach(n => o[n] = ''); for (const w of l.ws.sort((a, b) => a.x0 - b.x0)) { const c = colOf(w); if (c >= 0) o[names[c]] = (o[names[c]] ? o[names[c]] + ' ' : '') + w.t; } return o; };
+  const cellsOf = l => { const o = {}; names.forEach(n => o[n] = ''); for (const w of l.ws.sort((a, b) => a.x0 - b.x0)) { const c = colOf(w); if (c >= 0) o[names[c]] = (o[names[c]] ? o[names[c]] + ' ' : '') + w.t; } return fixDateCell(o); };
   const dirOk = arr => arr.length && Math.abs(arr[0].cy - hcy) < hd.h * 3.2 && (isRow(arr[0]) || (arr[1] && Math.abs(arr[1].cy - arr[0].cy) < hd.h * 3.2 && isRow(arr[1])));
   const dir = dirOk(up) && (!dirOk(dn) || Math.abs(up[0].cy - hcy) <= Math.abs(dn[0].cy - hcy)) ? 'up' : dirOk(dn) ? 'down' : null;
   const rows = [];
@@ -877,7 +895,7 @@ function revChecks(page, flags) {
   const old = T.rows.slice().sort((a, b) => a.order - b.order);
   for (let i = 1; i < old.length; i++) { const a = revRank(old[i - 1].rev), b = revRank(old[i].rev); if (a && b && a.fam === b.fam && b.n <= a.n) { flags.push({ code: 'REV_ORDER', sev: 'Warn', field: 'Revision History', msg: `Revision ${old[i].rev} comes after ${old[i - 1].rev}: the revision order looks wrong.` }); break; } }
   const bad = old.filter(r => r.date && parseDate(r.date) == null); if (bad.length) flags.push({ code: 'REV_DATE', sev: 'Warn', field: 'Revision History', msg: `Revision ${bad[0].rev}: "${bad[0].date}" is not a valid date (dd/mm/yyyy).` });
-  for (let i = 1; i < old.length; i++) { const a = parseDate(old[i - 1].date), b = parseDate(old[i].date); if (a != null && b != null && b < a) { flags.push({ code: 'REV_DATE', sev: 'Warn', field: 'Revision History', msg: `Revision ${old[i].rev} (${old[i].date}) is dated before revision ${old[i - 1].rev} (${old[i - 1].date}).` }); break; } }
+  for (let i = 1; i < old.length; i++) { const a = parseDate(old[i - 1].date), b = parseDate(old[i].date); if (a != null && b != null && b < a) { flags.push({ code: 'REV_DATE', sev: 'Warn', logic: true, field: 'Revision History', msg: `Revision ${old[i].rev} (${old[i].date}) is dated before revision ${old[i - 1].rev} (${old[i - 1].date}).` }); break; } }
   const cur = page.fields && page.fields['Revision'] && String(page.fields['Revision'].v || '').trim();
   if (cur && T.latest && T.latest.rev && cur.toUpperCase() !== String(T.latest.rev).toUpperCase()) flags.push({ code: 'REV_MATCH', sev: 'Error', field: 'Revision', msg: `Title block revision is ${cur} but the latest row in the revision table is ${T.latest.rev}.` });
 }
@@ -966,7 +984,7 @@ function checks(page, ctx) {
   page.flags = flags;
   const req = Object.values(f).filter(x => x.req);
   page.minConf = req.length ? Math.min(...req.map(x => x.conf)) : 0;
-  if (page.status !== 'Verified') page.status = page.quality === 'None' ? 'NeedsReview' : (page.minConf >= 0.9 && !flags.length && !(page.sflags || []).some(x => x.sev !== 'Info')) ? 'Auto' : 'NeedsReview';
+  if (page.status !== 'Verified') page.status = page.quality === 'None' ? 'NeedsReview' : (page.minConf >= 0.9 && !flags.some(x => !isLogic(x)) && !(page.sflags || []).some(x => x.sev !== 'Info' && !isLogic(x))) ? 'Auto' : 'NeedsReview';
 }
 
 /* auto-draft a template from an unmatched page */
@@ -1419,13 +1437,13 @@ V.dashboard = () => {
 };
 /* ---------- upload workspace: list · preview · data ---------- */
 const WS = { sel: null, filter: 'all', tf: 'all', batch: 'latest', q: '', sort: 'att', group: 'status', col: {}, fopen: false, big: false, hot: null, V: null, shownSel: null };
-const FIL = [['all', 'All'], ['NeedsReview', 'Needs review'], ['Auto', 'Auto-accepted'], ['Verified', 'Verified']];
+const FIL = [['all', 'All'], ['NeedsReview', 'Needs review'], ['Logic', 'Logic review'], ['Auto', 'Auto-accepted'], ['Verified', 'Verified']];
 const TFIL = [['all', 'All'], ['matched', 'Matched'], ['sug', 'Suggested'], ['none', 'No template'], ['notext', 'No text']];
 const tKey = p => p.quality === 'None' ? 'notext' : p.tplId ? (p.score >= .8 ? 'matched' : 'sug') : 'none';
 const PIX = { n: -1, m: new Map() }; const pageById = id => { if (PIX.n !== S.pages.length) { PIX.m = new Map(S.pages.map(p => [p.id, p])); PIX.n = S.pages.length; } let p = PIX.m.get(id); if (!p && !PIX.fresh) { PIX.m = new Map(S.pages.map(q => [q.id, q])); PIX.n = S.pages.length; PIX.fresh = true; queueMicrotask(() => { PIX.fresh = false; }); p = PIX.m.get(id); } return p; };   /* a miss rebuilds once per pass: a re-upload can remove and add the same number of pages */
 const curBatch = () => { if (WS.batch !== 'latest') return WS.batch; for (let i = S.batches.length - 1; i >= 0; i--) if (S.pages.some(p => p.batch === S.batches[i].id)) return S.batches[i].id; return 'all'; };
 const batchPages = () => { const b = curBatch(); return S.pages.filter(p => b === 'all' || p.batch === b); };
-const fOk = (p, f) => f === 'all' || p.status === f;
+const fOk = (p, f) => f === 'all' || (f === 'Logic' ? hasLogic(p) : p.status === f);
 const tOk = (p, f) => f === 'all' || tKey(p) === f;
 const qOk = p => { const q = WS.q.trim().toLowerCase(); return !q || (p.file + ' ' + val(p, 'Drawing Number') + ' ' + val(p, 'Title')).toLowerCase().includes(q); };
 function wsSorted() {
@@ -1470,7 +1488,7 @@ const flagsHTML = p => { const A = attention(p); if (!A.items.length) return A.s
 
 V.upload = () => {
   return `<div class="wrap full"><div class="uhead2"><div class="uh-t"><h1>ExtractIQ</h1><p>Workspace · upload, match and review in one place</p></div><div id="upst" class="uh-s"></div>
-  <div class="row uh-b"><span class="sample">Drop up to ${MAX_FILES} PDFs anywhere${PDF ? '' : ' · <b style="color:var(--red)">PDF reader did not load</b>'}</span><span class="btn pri sm" id="pickF">Choose files</span><span class="btn sm" id="pickD">Choose folder</span><button class="btn sm" id="wMid" title="Hide the middle (preview) panel to give the list and the data panel more room">${API.midOff() ? 'Show middle panel' : 'Hide middle panel'}</button><button class="btn sm" id="wClr" title="Remove everything loaded in the workspace (the batch shown, or all batches) so a new set can be uploaded" style="color:var(--red);border-color:var(--red)">Clear workspace</button></div></div>
+  <div class="row uh-b"><span class="sample">Drop up to ${MAX_FILES} PDFs anywhere${PDF ? '' : ' · <b style="color:var(--red)">PDF reader did not load</b>'}</span><span class="btn pri sm" id="pickF">Choose files</span><span class="btn sm" id="pickD">Choose folder</span><button class="btn sm" id="wMid" title="Hide the middle (preview) panel to give the list and the data panel more room">${API.midOff() ? 'Show middle panel' : 'Hide middle panel'}</button><button class="btn sm" id="wRsc" title="Read the pages again with the current templates, fields and rules (all except accepted, or a complete rescan)">Rescan</button><button class="btn sm" id="wClr" title="Remove everything loaded in the workspace (the batch shown, or all batches) so a new set can be uploaded" style="color:var(--red);border-color:var(--red)">Clear workspace</button></div></div>
   <input type="file" id="fi" accept=".pdf,application/pdf" multiple hidden><input type="file" id="fd" webkitdirectory multiple hidden>
   <div class="ws${API.midOff() ? ' nov' : ''}" id="ws">
    <aside class="wl" aria-label="Pages"><div class="wh">
@@ -1510,7 +1528,8 @@ function itemHTML(p) {
 function groupsOf(ps) {
   const g = [];
   if (WS.group === 'status') {
-    for (const [k, l, cls] of [['NeedsReview', 'Needs review', 'p-warn'], ['Auto', 'Auto-accepted', 'p-info'], ['Verified', 'Verified', 'p-ok']]) { const x = ps.filter(p => p.status === k); if (x.length) g.push({ key: 's:' + k, k: 'st', st: k, label: l, cls, ps: x }); }
+    /* Logic review: auto-accepted pages whose values read fine but whose drawing data disagrees (e.g. revision dates out of order) */
+    for (const [k, l, cls] of [['NeedsReview', 'Needs review', 'p-warn'], ['Logic', 'Logic review', 'p-logic'], ['Auto', 'Auto-accepted', 'p-info'], ['Verified', 'Verified', 'p-ok']]) { const x = ps.filter(p => k === 'Logic' ? hasLogic(p) : k === 'Auto' ? p.status === 'Auto' && !hasLogic(p) : p.status === k); if (x.length) g.push({ key: 's:' + k, k: 'st', st: k, label: l, cls, ps: x }); }
     return g;
   }
   for (const t of S.templates) { const a = ps.filter(p => p.tplId === t.id && p.score >= .8), s2 = ps.filter(p => p.tplId === t.id && p.score < .8); if (a.length) g.push({ key: 'a:' + t.id, k: 'auto', t, ps: a }); if (s2.length) g.push({ key: 's:' + t.id, k: 'sug', t, ps: s2 }); }
@@ -1521,7 +1540,7 @@ function groupsOf(ps) {
 function groupHead(g) {
   const ids = g.ps.map(p => p.id).join(','), au = g.ps.filter(p => p.status === 'Auto').length, col = !!WS.col[g.key];
   let title, tag, acts = '';
-  if (g.k === 'st') { title = g.label; tag = `<span class="gdot ${g.cls}"></span>`; if (g.st === 'Auto') acts = `<button class="btn sm" data-gacc="${ids}">Accept all ${au}</button>`; }
+  if (g.k === 'st') { title = g.label; tag = `<span class="gdot ${g.cls}"></span>`; if (g.st === 'Auto' || g.st === 'Logic') acts = `<button class="btn sm" data-gacc="${ids}">Accept all ${au}</button>`; }
   else {
     title = g.t ? esc(g.t.name) + ' v' + g.t.ver : g.k === 'none' ? 'No template' : 'No text layer';
     tag = `<span class="gdot ${g.k === 'auto' ? 'p-ok' : g.k === 'sug' ? 'p-warn' : 'p-err'}"></span>`;
@@ -2423,6 +2442,7 @@ view.addEventListener('click', e => {
   if (id === 'wAccAll2') acceptAuto(S.pages.filter(p => p.batch === UP.bid));
   if (id === 'wClr') API.clearWorkspace();
   if (id === 'wMid') API.toggleMid(t);
+  if (id === 'wRsc') API.rescan();
   if (id === 'wDlB') { const b = curBatch(); dlPages(batchPages(), `ExtractIQ_${b === 'all' ? 'all_batches' : b}_${stamp()}.jsonl`); }
   if (id === 'cpx' || id === 'cpj') { const R = regRows(); const txt = id === 'cpx' ? [COLS.concat(['Revisions', 'Latest revision date', 'Revision history', 'Project', 'File', 'Page', 'Status']).join('\t'), ...R.map(p => COLS.map(c => val(p, c)).concat([p.revs ? p.revs.rows.length : 0, p.revs && p.revs.latest ? p.revs.latest.date : '', p.revs ? p.revs.value.join(' ; ') : '', p.projId ? pj(p.projId).num : '', p.file, p.pageNo, p.status]).join('\t'))].join('\n') : JSON.stringify(R.map(p => ({ file: p.file, page: p.pageNo, project: p.projId ? pj(p.projId).num : null, status: p.status, fields: Object.fromEntries(Object.entries(p.fields).map(([k, f]) => [k, f.v])), revisions: p.revs ? p.revs.rows.map(r => ({ rev: r.rev, description: r.desc, date: r.date, by: r.by, latest: r === p.revs.latest })) : [] })), null, 2); navigator.clipboard?.writeText(txt).then(() => toast(`${R.length} rows copied`), () => toast('The browser blocked copying')); }
   if (id === 'sgo') { SQ.q = $('#sq').value; SQ.terms = null; runSearch(); }
@@ -3295,6 +3315,55 @@ API.clearWorkspace = async () => {
     API.show('err', 'Not cleared: ' + e.message);
     toast('Not cleared: ' + e.message);
   } finally { API.busy = false; }
+};
+
+/* Rescan: read the pages of the batch shown (or of every batch) again from their stored words, with the current templates,
+   fields and rules. The user picks whether accepted pages are left as they are or read again too. A rescanned accepted page
+   is no longer accepted, so it leaves the register until it is accepted again. Hand edits and hand-picked templates are reset. */
+API.rescan = () => {
+  if (UP.running) { toast('Wait for the upload to finish first'); return; }
+  if (API.rescanning) { toast('A rescan is already running'); return; }
+  const b = curBatch(), all = b === 'all';
+  const ps = all ? S.pages.slice() : S.pages.filter(p => p.batch === b);
+  if (!ps.length) { toast('Nothing to rescan'); return; }
+  const ver = ps.filter(p => p.status === 'Verified').length, pl = k => `${k} page${k === 1 ? '' : 's'}`;
+  const box = document.createElement('div'); box.className = 'mo show';
+  box.innerHTML = `<div class="panel" style="width:min(520px,100%);display:grid;gap:10px">
+    <h3 style="margin:0">Rescan ${all ? 'all batches' : 'batch ' + esc(b)}?</h3>
+    <p class="sample" style="margin:0">Pages are read again with the current templates, fields and rules. Values changed by hand and templates chosen by hand on the rescanned pages are reset.</p>
+    <button class="btn pri" data-rsc="open" style="justify-content:space-between;text-align:left"${ps.length - ver ? '' : ' disabled'}>Rescan all except accepted<span class="sample" style="color:inherit">${pl(ps.length - ver)}</span></button>
+    <button class="btn" data-rsc="all" style="justify-content:space-between;text-align:left">Complete rescan<span class="sample">${pl(ps.length)}</span></button>
+    ${ver ? `<p class="sample" style="margin:0;color:var(--amb)">A complete rescan also reopens the ${pl(ver)} already accepted: they leave the register until they are accepted again.</p>` : ''}
+    <button class="btn" data-rsc="0">Cancel</button></div>`;
+  document.body.appendChild(box);
+  box.onclick = e => {
+    const x = e.target.closest('[data-rsc]'); if (!x && e.target !== box) return;
+    if (x && x.disabled) return;
+    box.remove(); if (!x || x.dataset.rsc === '0') return;
+    const full = x.dataset.rsc === 'all';
+    if (full && ver && !confirm(`Complete rescan: ${pl(ver)} already accepted will be reopened and taken out of the register until they are accepted again.\n\nContinue?`)) return;
+    API.runRescan(full ? ps : ps.filter(p => p.status !== 'Verified'), full, all ? 'all batches' : 'batch ' + b);
+  };
+};
+API.runRescan = async (ps, full, what) => {
+  API.rescanning = true;
+  const pl = k => `${k} page${k === 1 ? '' : 's'}`;
+  let n = 0, skip = 0, reopened = 0;
+  try {
+    for (let i = 0; i < ps.length; i++) {
+      const p = ps[i];
+      if (p.quality !== 'None' && !(p.words && p.words.length)) { skip++; continue; }   // no stored words: reading again would empty it
+      if (p.status === 'Verified') reopened++;
+      p.status = null; p.forceTpl = null; p.revsManual = false; p.revs = null; p.cellRead = 0;
+      ENG.extract(p, CTX()); n++;
+      if (i % 25 === 24) { toast(`Rescanning… ${i + 1} of ${ps.length}`); await new Promise(r => setTimeout(r)); }
+    }
+    S.pages.forEach(p => ENG.checks(p, CTX()));   // duplicates and the like depend on the other pages
+    if (reopened) { RG.rows = null; RG.gaps = null; }
+    S.log.unshift([`Rescanned ${what}: ${pl(n)}${full ? ' (complete)' : ', accepted pages kept'}`, 'You', now()]);
+    render(); badges(); API.kick();
+    toast(`Rescanned ${pl(n)}` + (reopened ? ` · ${reopened} reopened and out of the register until accepted again` : '') + (skip ? ` · ${pl(skip)} skipped: no stored words` : ''));
+  } finally { API.rescanning = false; }
 };
 
 /* the middle (preview) panel of the workspace can be collapsed, so the list and the data panel get its room */

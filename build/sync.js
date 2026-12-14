@@ -793,6 +793,55 @@ API.clearWorkspace = async () => {
   } finally { API.busy = false; }
 };
 
+/* Rescan: read the pages of the batch shown (or of every batch) again from their stored words, with the current templates,
+   fields and rules. The user picks whether accepted pages are left as they are or read again too. A rescanned accepted page
+   is no longer accepted, so it leaves the register until it is accepted again. Hand edits and hand-picked templates are reset. */
+API.rescan = () => {
+  if (UP.running) { toast('Wait for the upload to finish first'); return; }
+  if (API.rescanning) { toast('A rescan is already running'); return; }
+  const b = curBatch(), all = b === 'all';
+  const ps = all ? S.pages.slice() : S.pages.filter(p => p.batch === b);
+  if (!ps.length) { toast('Nothing to rescan'); return; }
+  const ver = ps.filter(p => p.status === 'Verified').length, pl = k => `${k} page${k === 1 ? '' : 's'}`;
+  const box = document.createElement('div'); box.className = 'mo show';
+  box.innerHTML = `<div class="panel" style="width:min(520px,100%);display:grid;gap:10px">
+    <h3 style="margin:0">Rescan ${all ? 'all batches' : 'batch ' + esc(b)}?</h3>
+    <p class="sample" style="margin:0">Pages are read again with the current templates, fields and rules. Values changed by hand and templates chosen by hand on the rescanned pages are reset.</p>
+    <button class="btn pri" data-rsc="open" style="justify-content:space-between;text-align:left"${ps.length - ver ? '' : ' disabled'}>Rescan all except accepted<span class="sample" style="color:inherit">${pl(ps.length - ver)}</span></button>
+    <button class="btn" data-rsc="all" style="justify-content:space-between;text-align:left">Complete rescan<span class="sample">${pl(ps.length)}</span></button>
+    ${ver ? `<p class="sample" style="margin:0;color:var(--amb)">A complete rescan also reopens the ${pl(ver)} already accepted: they leave the register until they are accepted again.</p>` : ''}
+    <button class="btn" data-rsc="0">Cancel</button></div>`;
+  document.body.appendChild(box);
+  box.onclick = e => {
+    const x = e.target.closest('[data-rsc]'); if (!x && e.target !== box) return;
+    if (x && x.disabled) return;
+    box.remove(); if (!x || x.dataset.rsc === '0') return;
+    const full = x.dataset.rsc === 'all';
+    if (full && ver && !confirm(`Complete rescan: ${pl(ver)} already accepted will be reopened and taken out of the register until they are accepted again.\n\nContinue?`)) return;
+    API.runRescan(full ? ps : ps.filter(p => p.status !== 'Verified'), full, all ? 'all batches' : 'batch ' + b);
+  };
+};
+API.runRescan = async (ps, full, what) => {
+  API.rescanning = true;
+  const pl = k => `${k} page${k === 1 ? '' : 's'}`;
+  let n = 0, skip = 0, reopened = 0;
+  try {
+    for (let i = 0; i < ps.length; i++) {
+      const p = ps[i];
+      if (p.quality !== 'None' && !(p.words && p.words.length)) { skip++; continue; }   // no stored words: reading again would empty it
+      if (p.status === 'Verified') reopened++;
+      p.status = null; p.forceTpl = null; p.revsManual = false; p.revs = null; p.cellRead = 0;
+      ENG.extract(p, CTX()); n++;
+      if (i % 25 === 24) { toast(`Rescanning… ${i + 1} of ${ps.length}`); await new Promise(r => setTimeout(r)); }
+    }
+    S.pages.forEach(p => ENG.checks(p, CTX()));   // duplicates and the like depend on the other pages
+    if (reopened) { RG.rows = null; RG.gaps = null; }
+    S.log.unshift([`Rescanned ${what}: ${pl(n)}${full ? ' (complete)' : ', accepted pages kept'}`, 'You', now()]);
+    render(); badges(); API.kick();
+    toast(`Rescanned ${pl(n)}` + (reopened ? ` · ${reopened} reopened and out of the register until accepted again` : '') + (skip ? ` · ${pl(skip)} skipped: no stored words` : ''));
+  } finally { API.rescanning = false; }
+};
+
 /* the middle (preview) panel of the workspace can be collapsed, so the list and the data panel get its room */
 API.midOff = () => { try { return localStorage.getItem('xiq.midOff') === '1'; } catch (e) { return false; } };
 API.toggleMid = btn => {
