@@ -483,6 +483,8 @@ body.still .blob{animation-play-state:paused}
 .rpt{width:100%;font-size:12.5px;border-collapse:collapse}.rpt th{text-align:left;color:var(--mute);font-weight:500;padding:4px 6px}.rpt td{padding:5px 6px;border-top:1px solid var(--line);vertical-align:top}.rpt tr.lt td{background:rgba(214,179,110,.16)}
 @media(max-width:1000px){.mo.rp .body{grid-template-columns:minmax(0,1fr)}}
 .tcard.tg{border:2px solid var(--tg);position:relative}.tcard .tgb{display:block;margin:10px 10px 0;padding:4px 10px;border-radius:999px;background:var(--tg);color:#fff;font-size:11.5px;font-weight:600;width:max-content;max-width:calc(100% - 20px)}
+.lbd{margin-top:8px;font-size:12.5px}.lbd summary{cursor:pointer;color:var(--mute)}.lbd summary b{color:var(--ink)}.lbt{width:100%;border-collapse:collapse;margin-top:6px}.lbt th{font-weight:500;color:var(--mute);text-align:left;font-size:11.5px;padding:3px 6px;border-bottom:1px solid var(--line)}.lbt td{padding:3px 6px;border-bottom:1px solid var(--line);vertical-align:top}.lbt tr.ok td:last-child{color:var(--ok)}.lbt tr.no td:last-child{color:var(--amb)}.lbt .mono{font-family:'JetBrains Mono',monospace;font-size:11.5px;white-space:nowrap}
+.tcard .tno{font:600 12px "JetBrains Mono",monospace;background:#151515;color:#d6b36e;border-radius:999px;padding:2px 8px;margin-right:4px;vertical-align:2px}
 .tcard .src{font-size:11.5px}.tcard .src.ok{color:var(--ok)}
 
 /* field labels as chips */
@@ -612,7 +614,15 @@ function combine(ls, mode) {
   for (const l of ls) { if (!out) out = l; else if (/[A-Za-z]-$/.test(out)) out = out.slice(0, -1) + l; else out += ' ' + l; }
   return out.replace(/\s+/g, ' ').trim();
 }
-function boxText(words, box, mode) { const ls = lines(inBox(words, box)); return { v: combine(ls, mode || 'Join'), raw: ls }; }
+/* letter-spaced text ("T e l N u m b e r", "i n f o @ p n c") is written one character at a time; a run of 4 or more single
+   characters is put back together. Contact details (telephone, fax, e-mail, web address) are then dropped from box values:
+   they sit next to the title block cells and are never a field value. */
+const CONTACT_RE = /\S@\S|www\.|https?:|^(?:tel|telephone|phone|fax|mob|mobile|e-?mail|email)(?:number|no)?[:.]?/i;
+function despace(l) { return String(l).replace(/(^|\s)((?:\S\s){3,}\S)(?=\s|$)/g, (m, a, run) => a + run.replace(/\s/g, '')); }
+function cleanLine(l) { const t = despace(l).split(/\s+/).filter(Boolean); const k = t.findIndex(x => CONTACT_RE.test(x)); return (k < 0 ? t : t.filter(x => !CONTACT_RE.test(x) && !/^\+?[\d()]{6,}$/.test(x))).join(' '); }
+/* the same word printed twice on top of itself (a "bold" effect in some title blocks) is read once: "IFC IFC" → "IFC" */
+function dedupe(ws) { const out = []; for (const w of ws) { const h = Math.max(w.y1 - w.y0, w.x1 - w.x0) * 0.3; if (!out.some(o => o.t === w.t && Math.abs(o.x0 - w.x0) < h && Math.abs(o.y0 - w.y0) < h)) out.push(w); } return out; }
+function boxText(words, box, mode) { const ls = lines(dedupe(inBox(words, box))).map(cleanLine).filter(Boolean); return { v: combine(ls, mode || 'Join'), raw: ls }; }
 /* removes a label printed inside a box from the start of its value: "DWG NO: 24026-AR-01" → "24026-AR-01".
    labels: the field's labels, separated by |; the longest is tried first. Nothing is removed if only the label is there. */
 function stripLabel(v, labels) {
@@ -626,41 +636,70 @@ function stripLabel(v, labels) {
 /* template matching by size + anchors + keyword */
 /* Template positions are kept in mm from the template's corner (bottom-right by default), because a title block
    is fixed to the sheet corner: on a 1189 mm and a 1197 mm sheet it sits the same distance from that corner. */
-const R_MM = 30, AGREE_MM = 3;
+const R_MM = 30, AGREE_MM = 3, USE_MIN = 0.7;   /* a template is used from 0.70: at least about 4 of 6 labels in place. Below that its boxes may be moved by a wrong shift */
 function mapPt(x, y, t, page) { const c = t.corner || 'br'; return [c[1] === 'r' ? 1 - (1 - x) * t.wMm / page.wMm : x * t.wMm / page.wMm, c[0] === 'b' ? 1 - (1 - y) * t.hMm / page.hMm : y * t.hMm / page.hMm]; }
 function mapBox(b, t, page, dx = 0, dy = 0) { const a = mapPt(b[0], b[1], t, page), z = mapPt(b[2], b[3], t, page); return [a[0] + dx, a[1] + dy, z[0] + dx, z[1] + dy]; }
 /* every place an anchor label could be, within R_MM of where the template expects it */
-function anchorCands(page, an, t) {
-  const tok = an.t.split(/\s+/)[0].toUpperCase(), e = mapPt(an.b[0], an.b[1], t, page), out = [];
-  for (const w of tokIndex(page.words).m.get(tok) || []) { const dxm = (w.x0 - e[0]) * page.wMm, dym = (w.y0 - e[1]) * page.hMm; if (Math.hypot(dxm, dym) <= R_MM) out.push({ w, dxm, dym }); }
+/* the label must be printed whole (all its words, one after the other) and at about the same size as on the template's sheet:
+   text height within 0.8 mm or 40 %, label width within 3 mm or 40 %. Candidates turned down are kept in rej for the detail view. */
+function sizeBad(aw, ah, fw, fh) {
+  const off = (a, f, mm) => a > 0 && f > 0 && Math.abs(a - f) > mm && (f / a > 1.6 || f / a < 0.6);
+  if (off(ah, fh, 0.8)) return `text ${fh.toFixed(1)} mm high, template ${ah.toFixed(1)} mm`;
+  if (off(aw, fw, 3)) return `label ${fw.toFixed(1)} mm wide, template ${aw.toFixed(1)} mm`;
+  return '';
+}
+function anchorCands(page, an, t, rej) {
+  const toks = an.t.toUpperCase().split(/\s+/).filter(Boolean).map(x => x.replace(/[:.]$/, '')), e = mapPt(an.b[0], an.b[1], t, page), out = [], ix = tokIndex(page.words);
+  const aw = (an.b[2] - an.b[0]) * t.wMm, ah = (an.b[3] - an.b[1]) * t.hMm;
+  for (const w of ix.m.get(toks[0]) || []) {
+    const dxm = (w.x0 - e[0]) * page.wMm, dym = (w.y0 - e[1]) * page.hMm; if (Math.hypot(dxm, dym) > R_MM) continue;
+    const c = { w, dxm, dym, span: [w.x0, w.y0, w.x1, w.y1] };
+    if (Math.abs(w.a || 0) <= 45) {
+      let last = w, ok = true;
+      for (const tk of toks.slice(1)) {
+        const n = (ix.m.get(tk) || []).filter(o => o !== last && o.x0 >= last.x0 && o.x0 - last.x1 < 0.02 && Math.abs(o.y0 - last.y0) < (last.y1 - last.y0) * 0.6).sort((a, b) => a.x0 - b.x0)[0];
+        if (!n) { ok = false; break; } c.span = [Math.min(c.span[0], n.x0), Math.min(c.span[1], n.y0), Math.max(c.span[2], n.x1), Math.max(c.span[3], n.y1)]; last = n;
+      }
+      c.wMm = (c.span[2] - c.span[0]) * page.wMm; c.hMm = (c.span[3] - c.span[1]) * page.hMm;
+      if (!ok) { c.why = 'only part of the label is printed here'; if (rej) rej.push(c); continue; }
+      const bad = sizeBad(aw, ah, c.wMm, c.hMm); if (bad) { c.why = bad; if (rej) rej.push(c); continue; }
+    }
+    out.push(c);
+  }
   return out;
 }
+/* where a box sits, in mm from the template's corner (the way template positions are kept) */
+function fromCorner(t, x, y) { const c = t.corner || 'br'; return [c[1] === 'r' ? (1 - x) * t.wMm : x * t.wMm, c[0] === 'b' ? (1 - y) * t.hMm : y * t.hMm]; }
 /* a template fits when most of its labels are found, all moved by the same amount, each inside its own cell */
-function scoreTemplate(page, t) {
+function scoreTemplate(page, t, detail) {
   if (page.quality === 'None' || !page.words.length) return { score: 0 };
   const sizeOk = Math.abs(page.wMm - t.wMm) <= t.tol && Math.abs(page.hMm - t.hMm) <= t.tol, sizeD = Math.abs(page.wMm - t.wMm) + Math.abs(page.hMm - t.hMm);
   if (t.keyword) { const kb = t.kb ? mapBox(t.kb, t, page) : [0, 0, 1, 1]; if (!normNS(inBox(page.words, kb).map(w => w.t).join(' ')).includes(normNS(t.keyword))) return { score: 0, sizeD }; }
   if (!t.anchors.length) return { score: sizeOk ? (t.keyword ? 0.9 : 0.6) : 0, dx: 0, dy: 0, found: 0, total: 0, sizeD };
-  const C = t.anchors.map(a => anchorCands(page, a, t));
+  const REJ = t.anchors.map(() => []), C = t.anchors.map((a, i) => anchorCands(page, a, t, detail ? REJ[i] : null));
   let best = null;
   for (const list of C) for (const c of list) {
     const agree = C.filter(l => l.some(o => Math.abs(o.dxm - c.dxm) <= AGREE_MM && Math.abs(o.dym - c.dym) <= AGREE_MM)).length;
     if (!best || agree > best.agree || (agree === best.agree && Math.hypot(c.dxm, c.dym) < Math.hypot(best.dxm, best.dym))) best = { agree, dxm: c.dxm, dym: c.dym };
   }
-  if (!best) return { score: 0, dx: 0, dy: 0, found: 0, total: t.anchors.length, sizeD };
+  const D = detail ? t.anchors.map(an => { const p0 = fromCorner(t, an.b[0], an.b[1]); return { t: an.t, at: p0, w: (an.b[2] - an.b[0]) * t.wMm, h: (an.b[3] - an.b[1]) * t.hMm, ok: false, why: 'not printed within 30 mm of its place' }; }) : null;
+  if (detail) REJ.forEach((l, i) => { if (l.length && !C[i].length) { const r = l.sort((a, b) => Math.hypot(a.dxm, a.dym) - Math.hypot(b.dxm, b.dym))[0]; Object.assign(D[i], { why: r.why, fw: r.wMm, fh: r.hMm, off: [r.dxm, r.dym] }); } });
+  if (!best) return { score: 0, dx: 0, dy: 0, found: 0, total: t.anchors.length, sizeD, detail: D };
   const hits = [];
   C.forEach((l, i) => {
     const o = l.filter(o => Math.abs(o.dxm - best.dxm) <= AGREE_MM && Math.abs(o.dym - best.dym) <= AGREE_MM).sort((a, b) => Math.hypot(a.dxm - best.dxm, a.dym - best.dym) - Math.hypot(b.dxm - best.dxm, b.dym - best.dym))[0];
-    if (!o) return; const an = t.anchors[i];
+    if (!o) { if (D && l.length) { const r = l.sort((a, b) => Math.hypot(a.dxm - best.dxm, a.dym - best.dym) - Math.hypot(b.dxm - best.dxm, b.dym - best.dym))[0]; Object.assign(D[i], { why: `printed ${Math.hypot(r.dxm - best.dxm, r.dym - best.dym).toFixed(1)} mm away from where the other labels put it`, fw: r.wMm, fh: r.hMm, off: [r.dxm - best.dxm, r.dym - best.dym] }); } return; }
+    const an = t.anchors[i];
     if (an.cell) { /* keyword in cell: the whole label must be printed inside its cell */
       const cb = mapBox(an.cell, t, page, o.dxm / page.wMm, o.dym / page.hMm), m2x = 2 / page.wMm, m2y = 2 / page.hMm;
-      if (!normNS(inBox(page.words, [cb[0] - m2x, cb[1] - m2y, cb[2] + m2x, cb[3] + m2y]).map(w => w.t).join(' ')).includes(normNS(an.t))) return;
+      if (!normNS(inBox(page.words, [cb[0] - m2x, cb[1] - m2y, cb[2] + m2x, cb[3] + m2y]).map(w => w.t).join(' ')).includes(normNS(an.t))) { if (D) Object.assign(D[i], { why: 'not inside its cell', fw: o.wMm, fh: o.hMm, off: [o.dxm - best.dxm, o.dym - best.dym] }); return; }
     }
+    if (D) Object.assign(D[i], { ok: true, why: '', fw: o.wMm, fh: o.hMm, off: [o.dxm - best.dxm, o.dym - best.dym] });
     hits.push(o);
   });
   const ok = sizeOk || hits.length >= Math.min(3, t.anchors.length);
   const score = ok && hits.length ? 0.3 + 0.7 * hits.length / t.anchors.length : 0;
-  return { score: +score.toFixed(3), dx: median(hits.map(h => h.dxm)) / page.wMm, dy: median(hits.map(h => h.dym)) / page.hMm, found: hits.length, total: t.anchors.length, sizeD, shiftMm: [+median(hits.map(h => h.dxm)).toFixed(1), +median(hits.map(h => h.dym)).toFixed(1)] };
+  return { score: +score.toFixed(3), dx: median(hits.map(h => h.dxm)) / page.wMm, dy: median(hits.map(h => h.dym)) / page.hMm, found: hits.length, total: t.anchors.length, sizeD, shiftMm: [+median(hits.map(h => h.dxm)).toFixed(1), +median(hits.map(h => h.dym)).toFixed(1)], detail: D };
 }
 function bestTemplate(page, templates) {
   let best = { t: null, score: 0 };
@@ -730,8 +769,9 @@ function rulesFind(page, key) {
 }
 
 /* confidence + checks */
-function confidence(src, patOk, agree) {
-  let c = { Box: 0.8, BoxS: 0.55, Cell: 0.9, Pairing: 0.6, Rules: 0.45, Manual: 1 }[src] ?? 0.5;
+/* bonus: + for a template that fits perfectly (every label in place) and for a file name that confirms the value, − when it contradicts */
+function confidence(src, patOk, agree, bonus) {
+  let c = ({ Box: 0.8, BoxS: 0.55, Cell: 0.9, Pairing: 0.6, Rules: 0.45, Manual: 1 }[src] ?? 0.5) + (bonus || 0);
   if (patOk === true) c += 0.15; if (patOk === false) c -= 0.3;
   if (agree === true) c += 0.1; if (agree === false) c -= 0.15;
   return +clamp(c, 0, 1).toFixed(2);
@@ -789,7 +829,9 @@ function revRank(r) {
   if ((m = s.match(/^([A-Z])$/))) return { fam: 'A', n: m[1].charCodeAt(0) - 64 };
   return null;
 }
-function parseDate(s) { const m = String(s || '').trim().match(DATE_RE); if (!m) return null; let [, d, mo, y] = m.map(Number); if (y < 100) y += 2000; if (mo < 1 || mo > 12 || d < 1 || d > 31) return null; return new Date(y, mo - 1, d).getTime(); }
+/* one revision written two ways is the same revision: 1 = 01, C1 = C01, "P 02" = P02 */
+const revKey = r => String(r || '').toUpperCase().replace(/\s+/g, '').replace(/^([A-Z]*)0*(\d+)$/, '$1$2');
+function parseDate(s) { const m = String(s || '').replace(/\s+/g, '').match(DATE_RE); /* '04 /09/2026' is printed with a gap */ if (!m) return null; let [, d, mo, y] = m.map(Number); if (y < 100) y += 2000; if (mo < 1 || mo > 12 || d < 1 || d > 31) return null; return new Date(y, mo - 1, d).getTime(); }
 /* every header row on the page: a description word with a rev word to its left and a date word to its right, on one line */
 function revHeaders(words, cfg) {
   const ix = tokIndex(words), K = { rev: keySet(cfg.rev), desc: keySet(cfg.desc), date: keySet(cfg.date), by: keySet(cfg.by) }, out = [];
@@ -888,7 +930,7 @@ function revChecks(page, flags) {
   const bad = old.filter(r => r.date && parseDate(r.date) == null); if (bad.length) flags.push({ code: 'REV_DATE', sev: 'Warn', field: 'Revision History', msg: `Revision ${bad[0].rev}: "${bad[0].date}" is not a valid date (dd/mm/yyyy).` });
   for (let i = 1; i < old.length; i++) { const a = parseDate(old[i - 1].date), b = parseDate(old[i].date); if (a != null && b != null && b < a) { flags.push({ code: 'REV_DATE', sev: 'Warn', logic: true, field: 'Revision History', msg: `Revision ${old[i].rev} (${old[i].date}) is dated before revision ${old[i - 1].rev} (${old[i - 1].date}).` }); break; } }
   const cur = page.fields && page.fields['Revision'] && String(page.fields['Revision'].v || '').trim();
-  if (cur && T.latest && T.latest.rev && cur.toUpperCase() !== String(T.latest.rev).toUpperCase()) flags.push({ code: 'REV_MATCH', sev: 'Error', field: 'Revision', msg: `Title block revision is ${cur} but the latest row in the revision table is ${T.latest.rev}.` });
+  if (cur && T.latest && T.latest.rev && revKey(cur) !== revKey(T.latest.rev)) flags.push({ code: 'REV_MATCH', sev: 'Error', field: 'Revision', msg: `Title block revision is ${cur} but the latest row in the revision table is ${T.latest.rev}.` });
 }
 /* put the table into the fields so register, search and export see it */
 function applyRevs(page, src) {
@@ -908,13 +950,23 @@ function applyRevs(page, src) {
 let SYN = { key: '', set: null };
 function synSet(fieldDefs) { const key = fieldDefs.map(f => f.name + '=' + (f.syn || '')).join('|'); if (SYN.key !== key) SYN = { key, set: new Set(fieldDefs.flatMap(f => (f.syn || f.name).split('|').flatMap(s => s.toUpperCase().split(/\s+/)))) }; return SYN.set; }
 /* full extraction of one page */
+/* a value that is only a label ("Drawing Number", "DWG NO", "Title:") was read from the label, not the value */
+let LABS = { key: '', set: null };
+function isLabelOnly(v, fieldDefs) {
+  const key = fieldDefs.map(f => f.name + '=' + (f.syn || '')).join('|');
+  if (LABS.key !== key) LABS = { key, set: new Set(fieldDefs.flatMap(f => [f.name, ...String(f.syn || '').split('|')]).map(x => normNS(x)).filter(Boolean)) };
+  const s = normNS(Array.isArray(v) ? v.join(' ') : v);
+  return !!s && LABS.set.has(s);
+}
+/* the box and the labels agree when one reading holds the other (the title box may hold more lines than the line next to its label) */
+function sameText(a, b) { const x = normNS(String(a)), y = normNS(String(b)); return x === y || (Math.min(x.length, y.length) >= 6 && (x.includes(y) || y.includes(x))); }
 function extract(page, ctx) {
   const { templates, fieldDefs, projects } = ctx;
   const allSyn = synSet(fieldDefs);
   const ft = page.forceTpl ? templates.find(t => t.id === page.forceTpl) : null;
   const m = ft ? { t: ft, ...scoreTemplate(page, ft) } : bestTemplate(page, templates);
   if (ft) m.score = Math.max(m.score || 0, 0.8);
-  page.tplId = m.t && m.score >= 0.5 ? m.t.id : null; page.score = m.score || 0;
+  page.tplId = m.t && (ft || m.score >= USE_MIN) ? m.t.id : null; page.score = m.score || 0;
   page.method = page.quality === 'None' ? 'None' : page.tplId ? 'Template' : 'Pairing';
   const fields = {};
   const defs = page.tplId ? m.t.fields.map(f => ({ ...fieldDefs.find(d => d.name === f.name) || { name: f.name }, ...f })) : fieldDefs;
@@ -925,16 +977,27 @@ function extract(page, ctx) {
     if (page.tplId && fd.box) {
       const b = mapBox(fd.box, m.t, page, m.dx || 0, m.dy || 0);
       const bt = boxText(page.words, b, fd.mode); if (fd.strip) bt.v = stripLabel(bt.v, fd.syn || fd.name); r = { v: bt.v, box: b }; src = m.score >= 0.8 ? 'Box' : 'BoxS';
+      if (isLabelOnly(r.v, fieldDefs)) r = null;   // only the label is inside the box: look for the value by its label instead
     }
-    if ((!r || !String(r.v).length) && page.quality !== 'None') { const p = pairField(page, fd, allSyn); if (p) { r = p; src = 'Pairing'; } }
+    if ((!r || !String(r.v).length) && page.quality !== 'None') { const p = pairField(page, fd, allSyn); if (p && !isLabelOnly(p.v, fieldDefs)) { if (typeof p.v === 'string') p.v = cleanLine(p.v); r = p; src = 'Pairing'; } }
     if ((!r || !String(r.v).length) && page.quality !== 'None') { const p = rulesFind(page, fd.name); if (p) { r = p; src = 'Rules'; } }
-    const v = r ? r.v : (fd.mode === 'List' ? [] : '');
+    let v = r ? r.v : (fd.mode === 'List' ? [] : '');
+    /* a value printed with gaps between its characters ("0 00", "0 1 /0 8 /2026") is closed up when only then it fits its pattern */
+    if (typeof v === 'string' && /\s/.test(v)) { const cv = v.replace(/\s+/g, ''); if ((pat && !pat.test(v) && pat.test(cv)) || (fd.name === 'Drawing Number' && !DWG_RE.test(v) && new RegExp('^' + DWG_RE.source.replace(/\\b/g, '') + '$').test(cv))) { v = cv; if (r) r.v = cv; } }
     const sv = Array.isArray(v) ? v.join(' | ') : v;
     let agree = null;
-    if (sv && src !== 'Pairing' && page.quality !== 'None' && fd.mode !== 'List') { const pp = pairField(page, fd, allSyn) || rulesFind(page, fd.name); if (pp) agree = String(pp.v) === sv; if (agree === false && src === 'Box') agree = null; }
-    else if (sv && src === 'Pairing') { const rr = rulesFind(page, fd.name); if (rr) agree = rr.v === sv; }
+    if (sv && src !== 'Pairing' && page.quality !== 'None' && fd.mode !== 'List') { const pp = pairField(page, fd, allSyn) || rulesFind(page, fd.name); if (pp) agree = sameText(pp.v, sv); if (agree === false && src === 'Box') agree = null; }
+    else if (sv && src === 'Pairing') { const rr = rulesFind(page, fd.name); if (rr) agree = sameText(rr.v, sv); }
     const patOk = pat && sv ? pat.test(sv) : null;
-    fields[fd.name] = { v, src: src || 'None', conf: sv ? confidence(src, patOk, agree) : 0, box: r ? r.box : fd.box || null, patOk, req: !!fd.req, mode: fd.mode || 'Join' };
+    /* 1. every label of the template printed in place: the box is where the template says, so its value counts as confirmed */
+    let bonus = src === 'Box' && m.found && m.found === m.total && m.score >= 0.999 ? 0.1 : 0;
+    /* 2. the file name as a second opinion (one-sheet PDFs only): it starts with the drawing number, or holds most of the title's words */
+    if (sv && page.file && (page.pages || 1) === 1) {   // a contradiction counts even when the box and the labels agree: the sheet may print the wrong number
+      const fb = page.file.replace(/\.pdf$/i, '');
+      if (fd.name === 'Drawing Number') { if (normNS(fb).startsWith(normNS(sv))) bonus += agree === true ? 0 : 0.1; else if (DWG_RE.test(fb.replace(/\s+/g, ''))) bonus -= 0.15; }
+      else if (fd.name === 'Title') { const tk = x => new Set(norm(x).split(' ').filter(w => w.length > 1 && !/^\d+$/.test(w))), a = tk(sv), b = tk(fb); if (agree !== true && a.size >= 2 && [...a].filter(w => b.has(w)).length / a.size >= 0.6) bonus += 0.1; }
+    }
+    fields[fd.name] = { v, src: src || 'None', conf: sv ? confidence(src, patOk, agree, bonus) : 0, box: r ? r.box : fd.box || null, patOk, req: !!fd.req, mode: fd.mode || 'Join' };
   }
   page.fields = fields;
   const tf = page.tplId ? m.t.fields.find(f => f.mode === 'Table' && f.box) : null;
@@ -1015,7 +1078,7 @@ function search(pages, terms, projId) {
   }
   return res.sort((a, b) => b.score - a.score);
 }
-return { mapBox, mapPt, cellAround, readByCells, confidence, findRevTable, revFinish, applyRevs, revRank, parseDate, REV_DEF, norm, isoSize, itemsToWords, inBox, lines, combine, boxText, stripLabel, scoreTemplate, bestTemplate, pairField, rulesFind, extract, checks, autodraft, expand, search, median, clamp };
+return { USE_MIN, fromCorner, cleanLine, isLabelOnly, mapBox, mapPt, cellAround, readByCells, confidence, findRevTable, revFinish, applyRevs, revRank, parseDate, REV_DEF, norm, isoSize, itemsToWords, inBox, lines, combine, boxText, stripLabel, scoreTemplate, bestTemplate, pairField, rulesFind, extract, checks, autodraft, expand, search, median, clamp };
 })();
 
 
@@ -1165,6 +1228,8 @@ async function readFiles(files) {
   UP.spawn = () => { while (workers.size < POOL && UP.next < UP.list.length) { const w = work(); workers.add(w); w.finally(() => workers.delete(w)); } };
   UP.spawn();
   while (workers.size) await Promise.race([...workers]);   // a drop made meanwhile starts more workers; wait for all of them
+  // a template whose saved labels do not fit its own source page (which may have come in with this drop) is learned again, and the pages read again with it
+  const fx = repairTemplates(); if (fx.length) { for (const p of S.pages) if (p.status !== 'Verified' && !p.forceTpl) ENG.extract(p, CTX()); UP.extra = (UP.extra ? UP.extra + ' · ' : '') + `labels learned again for ${fx.length} template${fx.length > 1 ? 's' : ''}, pages read again`; }
   S.pages.forEach(p => ENG.checks(p, CTX()));   // the whole workspace: a duplicate between two drops is flagged on both pages
   const bp = S.pages.filter(p => p.batch === bid);
   B.files = new Set(bp.map(p => p.docKey)).size;
@@ -1336,7 +1401,7 @@ const deleteTemplate = id => {
   S.log.unshift([`Template ${t0.name} deleted`, 'You', now()]);
   render(); badges(); toast('Deleted ' + t0.name); return true;
 };
-const tplName = id => { const t = S.templates.find(t => t.id === id); return t ? `${t.name} v${t.ver}` : ''; };
+const tplName = id => { const t = S.templates.find(t => t.id === id); return t ? `#${t.id} · ${t.name} v${t.ver}` : ''; };
 
 /* ---------- accuracy ---------- */
 function accuracy() {
@@ -1622,13 +1687,15 @@ function paintData() {
   const el = $('#wsd'); if (!el) return; const p = pageById(WS.sel);
   if (!p) { el.innerHTML = '<div class="empty-ws">Extracted values appear here.</div>'; return; }
   const ps = wsPages(), ix = ps.findIndex(x => x.id === p.id), cols = fieldColors(p), ver = p.status === 'Verified';
-  const tOpts = S.templates.filter(t => t.active).map(t => { const s = ENG.scoreTemplate(p, t).score || 0; return `<option value="${t.id}" ${p.forceTpl === t.id ? 'selected' : ''}>${esc(t.name)} v${t.ver} · fits ${s.toFixed(2)}</option>`; }).join('');
+  const tSc = S.templates.filter(t => t.active).map(t => ({ t, s: ENG.scoreTemplate(p, t).score || 0 })).sort((a, b) => b.s - a.s), opt = ({ t, s }) => `<option value="${t.id}" ${p.forceTpl === t.id ? 'selected' : ''}>#${t.id} · ${esc(t.name)} v${t.ver} · fits ${s.toFixed(2)}</option>`;
+  const tFit = tSc.filter(x => x.s >= ENG.USE_MIN), tOther = tSc.filter(x => x.s < ENG.USE_MIN);   // only the templates that fit are offered; the others stay reachable in their own group
+  const tOpts = (tFit.length ? `<optgroup label="Fit this sheet">${tFit.map(opt).join('')}</optgroup>` : '') + (tOther.length ? `<optgroup label="Do not fit this sheet">${tOther.map(opt).join('')}</optgroup>` : '');
   const fields = Object.entries(p.fields || {}).filter(([k]) => k !== 'Revision History').map(([k, f], i) => { const fl = (p.flags || []).find(x => x.field === k), v = Array.isArray(f.v) ? f.v.join('\n') : String(f.v ?? '');
     return `<div class="fld ${fl ? (fl.sev === 'Error' ? 'f-err' : 'f-warn') : ''}" data-fk="${esc(k)}"><label for="wf${i}"><span>${cols[k] ? `<i class="cd" style="background:${cols[k]}"></i>` : ''}${esc(k)}${f.req ? ' *' : ''}</span><span data-src>${srcLbl(f)}</span></label>${f.mode === 'List' || v.includes('\n') ? `<textarea id="wf${i}" rows="${Math.min(8, Math.max(2, v.split('\n').length))}" data-wk="${esc(k)}">${esc(v)}</textarea>` : `<input id="wf${i}" data-wk="${esc(k)}" value="${esc(v)}">`}<div class="cb"><i style="width:${f.conf * 100}%;background:${confCol(f.conf)}"></i></div></div>`; }).join('');
   el.innerHTML = `<div class="wdb">
    <div class="wdh"><div style="min-width:0"><span class="sample">${p.pages > 1 ? 'Page ' + p.pageNo + ' of ' + p.pages + ' · ' : ''}${esc(p.iso)} ${Math.round(p.wMm)}×${Math.round(p.hMm)} mm · ${p.words.length} words</span><h3>${esc(val(p, 'Drawing Number') || p.file)}</h3><span class="sample" style="overflow-wrap:anywhere">${esc(p.file)}</span></div>${stPill(p)}</div>
    <div class="wact">${ver ? '<button class="btn" id="wReopen">Reopen for edits</button>' : '<button class="btn pri" id="wAcc">✓ Accept</button>'}<button class="btn" id="wRaw">Raw data &amp; locations</button></div>
-   <div class="fld"><label for="wTpl"><span>Template</span><span>${p.tplId ? 'score ' + p.score.toFixed(2) + (p.forceTpl ? ' · chosen' : '') : p.method === 'Pairing' ? 'none · read by labels' : 'no text layer'}</span></label><select id="wTpl" ${p.quality === 'None' ? 'disabled' : ''}><option value="">Auto · ${p.tplId && !p.forceTpl ? esc(tplName(p.tplId)) : 'best match'}</option>${tOpts}</select></div>
+   <div class="fld"><label for="wTpl"><span>Template</span><span>${p.tplId ? 'score ' + p.score.toFixed(2) + (p.forceTpl ? ' · chosen' : '') : p.method === 'Pairing' ? 'none · read by labels' : 'no text layer'}</span></label><select id="wTpl" ${p.quality === 'None' ? 'disabled' : ''}><option value="">Auto · ${p.tplId && !p.forceTpl ? esc(tplName(p.tplId)) : 'best match'}</option>${tOpts}</select>${labelTable(p)}</div>
    <div class="row" style="margin:10px 0 6px">${p.quality !== 'None' && p.real && fileRefs.get(p.docKey) ? `<button class="btn sm ${p.cellRead ? 'on' : ''}" id="wCell" title="Read the drawn lines of the title block and take each value from the box its label sits in">${p.cellRead ? `✓ ${p.cellRead} values from cells` : 'Read using cell lines'}</button>` : ''}${p.quality !== 'None' ? `<button class="btn sm ${p.tplId ? '' : 'gold'}" id="wDes">${p.tplId ? 'Adjust template boxes' : 'Create template from this page'}</button>` : ''}</div>
    <div id="wflags">${flagsHTML(p)}</div>
    ${p.projNum ? `<div class="fld"><label><span>Project number</span><span>from the drawing number</span></label><div class="mono">${esc(p.projNum)}</div></div>` : ''}
@@ -1726,6 +1793,17 @@ function acceptMany(a) {
   S.log.unshift([`Accepted ${a.length} page${a.length === 1 ? '' : 's'} at once`, 'You', now()]);
   render(); badges();
   toast(`${a.length} page${a.length === 1 ? '' : 's'} accepted`, () => { prev.forEach(([p, , pj]) => { p.status = null; p.projId = pj; ENG.checks(p, CTX()); }); render(); badges(); });
+}
+/* the labels of the template used (or the best one) on this sheet: where and how big the template expects each one,
+   what this sheet prints, and whether it counts. A template is used only when its labels are found in place and at their size. */
+function labelTable(p) {
+  if (p.quality === 'None') return '';
+  const t = S.templates.find(x => x.id === (p.forceTpl || p.tplId)) || ENG.bestTemplate(p, S.templates).t; if (!t || !t.anchors || !t.anchors.length) return '';
+  const r = ENG.scoreTemplate(p, t, true), D = r.detail || [], f1 = v => v == null ? '–' : (+v).toFixed(1), ok = D.filter(d => d.ok).length;
+  const cn = (t.corner || 'br').toUpperCase();
+  return `<details class="lbd"${r.score < 0.8 ? ' open' : ''}><summary><b>${ok} of ${D.length} labels match</b> · #${t.id} ${esc(t.name)}${r.shiftMm ? ` · moved ${f1(r.shiftMm[0])}, ${f1(r.shiftMm[1])} mm` : ''}</summary>
+    <table class="lbt"><thead><tr><th>Label</th><th title="Position of the label's top-left corner, in mm from the template's ${cn} corner, and the label's width × height">Template: at · size (mm)</th><th>This sheet: size · offset (mm)</th><th></th></tr></thead><tbody>${D.map(d => `<tr class="${d.ok ? 'ok' : 'no'}"><td><b>${esc(d.t)}</b></td><td class="mono">${f1(d.at[0])}, ${f1(d.at[1])} · ${f1(d.w)} × ${f1(d.h)}</td><td class="mono">${d.fw != null ? `${f1(d.fw)} × ${f1(d.fh)}${d.off ? ` · ${f1(d.off[0])}, ${f1(d.off[1])}` : ''}` : '–'}</td><td>${d.ok ? '✓' : '✗ ' + esc(d.why)}</td></tr>`).join('')}</tbody></table>
+    <p class="sample" style="margin:6px 0 0">A label counts when all its words are printed together, within 3 mm of where the other labels put it, at about the template's text height and width, and inside its cell. Score = 0.3 + 0.7 × labels found ÷ labels.</p></details>`;
 }
 function paintUpst() {
   const el = $('#upst'); if (!el) return; if (!UP.total) { el.innerHTML = ''; return; }
@@ -1966,6 +2044,60 @@ async function importTemplates(input) {
   S.log.unshift([`Imported ${added + updated} templates`, 'You', now()]);
   render(); badges(); toast(`${added} added, ${updated} updated${srcRead ? `, ${srcRead} source PDF${srcRead > 1 ? 's' : ''} loaded` : ''}${bad ? `, ${bad} skipped` : ''}${legacy ? `, ${legacy} other files ignored` : ''}`);
 }
+/* learn a template's labels (anchors) again from one page: each label is looked for within 30 mm of where it was, moved to
+   where this page prints it (its cell moves with it) and dropped when the page does not print it. Returns null when it cannot. */
+function relearnAnchors(t, p) {
+  if (p && p.quality !== 'None' && p.words && p.words.length && t.anchors.length) {
+      const c = t.corner || 'br', toPg = (x, y) => ENG.mapPt(x, y, t, p), toT = (x, y) => [c[1] === 'r' ? 1 - (1 - x) * p.wMm / t.wMm : x * p.wMm / t.wMm, c[0] === 'b' ? 1 - (1 - y) * p.hMm / t.hMm : y * p.hMm / t.hMm];
+      const K = w => w.t.toUpperCase().replace(/[:.]$/, ''), kept = [], moved = [], lost = [];
+      for (const an of t.anchors) {
+        const toks = an.t.toUpperCase().split(/\s+/).filter(Boolean), e = toPg(an.b[0], an.b[1]);
+        let best = null;
+        for (const w of p.words) {
+          if (K(w) !== toks[0].replace(/[:.]$/, '')) continue;
+          const d = Math.hypot((w.x0 - e[0]) * p.wMm, (w.y0 - e[1]) * p.hMm); if (d > 30) continue;
+          let span = [w.x0, w.y0, w.x1, w.y1], ok = true, last = w;   // the rest of a label of several words, to the right on the same line
+          for (const tk of toks.slice(1)) { const nx = p.words.filter(o => o !== last && K(o) === tk.replace(/[:.]$/, '') && o.x0 >= last.x0 && o.x0 - last.x1 < 0.02 && Math.abs(o.y0 - last.y0) < 0.004).sort((a, b) => a.x0 - b.x0)[0]; if (!nx) { ok = false; break; } span = [Math.min(span[0], nx.x0), Math.min(span[1], nx.y0), Math.max(span[2], nx.x1), Math.max(span[3], nx.y1)]; last = nx; }
+          if (ok && (!best || d < best.d)) best = { d, span };
+        }
+        if (!best) { lost.push(an.t); continue; }
+        const a0 = toT(best.span[0], best.span[1]), a1 = toT(best.span[2], best.span[3]), ddx = a0[0] - an.b[0], ddy = a0[1] - an.b[1];
+        const na = { ...an, b: [a0[0], a0[1], a1[0], a1[1]].map(v => +v.toFixed(4)) };
+        if (an.cell) na.cell = [an.cell[0] + ddx, an.cell[1] + ddy, an.cell[2] + ddx, an.cell[3] + ddy].map(v => +v.toFixed(4));
+        if (best.d > 1) moved.push(an.t); kept.push(na);
+      }
+      t.anchors = kept; return { moved, lost };
+    }
+  return null;
+}
+/* a template whose saved labels do not fit its own source page (for example copied from another layout with Save as new
+   before labels were learned again on saving) is repaired from that page, when it is loaded */
+function repairTemplates() {
+  const out = [];
+  for (const t of S.templates) {
+    if (!t.active || !t.source || !t.anchors || !t.anchors.length) continue;
+    const p = S.pages.find(x => x.file === t.source.file && (x.pageNo || 1) === (t.source.pageNo || 1) && x.words && x.words.length && x.quality !== 'None');
+    if (!p) continue;
+    const before = ENG.scoreTemplate(p, t).score || 0; if (before >= 0.8) continue;
+    const c = JSON.parse(JSON.stringify(t)), r = relearnAnchors(c, p); if (!r || !c.anchors.length) continue;
+    const after = ENG.scoreTemplate(p, c).score || 0; if (after < 0.8 || after <= before) continue;
+    t.anchors = c.anchors; out.push({ t, before, after, r });
+    S.log.unshift([`Template ${t.name}: labels learned again from its source page ${p.file}, fit ${before.toFixed(2)} → ${after.toFixed(2)}${r.lost.length ? ' (dropped: ' + r.lost.join(', ') + ')' : ''}`, 'ExtractIQ', now()]);
+  }
+  return out;
+}
+/* a template's boxes are kept as fractions of its own sheet size. Edited on a sheet of another size (an A0 template on an A1 sheet),
+   they are turned into that sheet's terms (measured from the template's corner) so they sit on the title block, and turned back
+   when the template is saved. Save as new keeps the sheet's size: the copy becomes a template for that size. */
+const sizeDiffers = (t, p) => !!p && (Math.abs(p.wMm - t.wMm) > (t.tol || 5) || Math.abs(p.hMm - t.hMm) > (t.tol || 5));
+function resizeTpl(t, W, H) {
+  const c = t.corner || 'br', w0 = t.wMm, h0 = t.hMm, fx = x => c[1] === 'r' ? 1 - (1 - x) * w0 / W : x * w0 / W, fy = y => c[0] === 'b' ? 1 - (1 - y) * h0 / H : y * h0 / H;
+  const bx = b => b && [fx(b[0]), fy(b[1]), fx(b[2]), fy(b[3])].map(v => +v.toFixed(4));
+  t.fields.forEach(f => { if (f.box) f.box = bx(f.box); });
+  (t.anchors || []).forEach(a => { a.b = bx(a.b); if (a.cell) a.cell = bx(a.cell); });
+  if (t.kb) t.kb = bx(t.kb);
+  t.wMm = W; t.hMm = H; return t;
+}
 /* designer */
 let D = null;
 let drafting = false;
@@ -1977,7 +2109,8 @@ function openDesigner(pageId, tplId, mode, pre) {
   if (tplId) { t = JSON.parse(JSON.stringify(S.templates.find(x => x.id === tplId))); }
   else { const a = pre || ENG.autodraft(p, S.fieldDefs); t = { id: null, name: 'New template from ' + p.file.replace(/\.pdf$/i, ''), ver: 0, wMm: Math.round(p.wMm), hMm: Math.round(p.hMm), tol: 5, orient: p.orient, keyword: '', prio: 10, active: true, anchors: a.anchors, fields: a.fields }; }
   t.fields.forEach(f => { f.mode = f.mode || (fd(f.name) || {}).mode || 'Join'; });
-  D = { p, t, sel: -1, fromAuto: !tplId, fromCells: pre && pre.n ? pre.n : 0, mode: mode || (tplId ? 'edit' : 'new'), pending: null };
+  let conv = null; if (tplId && sizeDiffers(t, p)) { conv = { wMm: t.wMm, hMm: t.hMm }; resizeTpl(t, Math.round(p.wMm), Math.round(p.hMm)); }
+  D = { p, t, conv, sel: -1, fromAuto: !tplId, fromCells: pre && pre.n ? pre.n : 0, mode: mode || (tplId ? 'edit' : 'new'), pending: null };
   location.hash = 'designer'; if (location.hash === '#designer') render();
 }
 let DT = 'fields';
@@ -1985,7 +2118,7 @@ V.designer = () => {
   if (!D && !S.pages.some(x => x.quality !== 'None')) return `<div class="wrap"><div class="empty" style="margin-top:40px">Upload a PDF first: templates are edited on a real sheet. <a class="btn sm pri" href="#upload" style="margin-left:10px">Go to Workspace</a></div></div>`;
   if (!D) { const p = S.pages.find(p => p.tplId) || S.pages.find(x => x.quality !== 'None'); D = { p, t: JSON.parse(JSON.stringify(S.templates[0])), sel: -1, mode: 'edit' }; D.t.fields.forEach(f => f.mode = f.mode || (fd(f.name) || {}).mode || 'Join'); }
   const t = D.t; D.adding = false;
-  return `<div class="dhead"><a class="back" href="#templates" aria-label="Back to templates">←</a><div class="dtitle"><input id="dn" value="${esc(t.name)}" aria-label="Template name"><span class="sample">${t.id ? 'Version ' + t.ver : 'New template'} · ${ENG.isoSize(t.wMm, t.hMm)} ${t.wMm} × ${t.hMm} mm · ${esc(t.orient)}${D.fromCells ? ` · ${D.fromCells} boxes taken from the cells their labels sit in` : D.fromAuto ? ' · boxes drafted from the labels on this page' : ''}</span></div>
+  return `<div class="dhead"><a class="back" href="#templates" aria-label="Back to templates">←</a><div class="dtitle"><input id="dn" value="${esc(t.name)}" aria-label="Template name"><span class="sample">${t.id ? '#' + t.id + ' · Version ' + t.ver : 'New template'}${D.conv ? ` · ${D.conv.wMm} × ${D.conv.hMm} mm template shown on this ${Math.round(D.p.wMm)} × ${Math.round(D.p.hMm)} mm sheet (Save keeps ${D.conv.wMm} × ${D.conv.hMm}; Save as new makes a ${Math.round(D.p.wMm)} × ${Math.round(D.p.hMm)} mm template)` : ''} · ${ENG.isoSize(t.wMm, t.hMm)} ${t.wMm} × ${t.hMm} mm · ${esc(t.orient)}${D.fromCells ? ` · ${D.fromCells} boxes taken from the cells their labels sit in` : D.fromAuto ? ' · boxes drafted from the labels on this page' : ''}</span></div>
   <label class="dpage"><span class="sample">Sample page</span><select class="sel" id="dPage">${S.pages.filter(x => x.quality !== 'None').map(x => `<option value="${x.id}" ${x === D.p ? 'selected' : ''}>${esc(val(x, 'Drawing Number') || x.file)}</option>`).join('')}</select></label>
   <button class="btn" id="dExp">Export</button>${t.id ? `<button class="btn" id="dDel" title="Delete this template" style="color:var(--red)">Delete</button><button class="btn" id="dSaveN" title="Keep the original and save these boxes as another template">Save as new template</button><button class="btn" id="dSaveV" title="Keep v${t.ver} in the history and save this as a new version">Save as v${t.ver + 1}</button><button class="btn pri" id="dSave" title="Overwrite v${t.ver} with these changes">Save</button>` : '<button class="btn pri" id="dSaveN">Save template</button>'}</div>
   <div class="dz">${viewerHTML(D.p, { draw: true, id: 'dvb', bar: '<button class="btn sm gold" id="dAdd">+ Add box</button>' })}
@@ -2039,7 +2172,7 @@ function bindDesigner() {
   const delField = i => { const f = t.fields.splice(i, 1)[0]; D.sel = -1; V1.paint(); paintList(); toast('Deleted ' + f.name, () => { t.fields.splice(i, 0, f); }); };
   $('#dn').oninput = e => t.name = e.target.value; $('#dk').oninput = e => t.keyword = e.target.value; $('#dpr').oninput = e => t.prio = +e.target.value || 0; $('#dtol').oninput = e => { t.tol = +e.target.value || 5; paintList(); }; $('#dcorner').onchange = e => { t.corner = e.target.value; paintList(); };
   document.querySelector('.dtabs').onclick = e => { const b = e.target.closest('[data-dt]'); if (!b) return; DT = b.dataset.dt; document.querySelectorAll('.dtabs button').forEach(x => x.classList.toggle('on', x === b)); document.querySelectorAll('.dpane').forEach(p => p.hidden = p.dataset.pane !== DT); };
-  $('#dPage').onchange = e => { D.p = S.pages.find(x => x.id === +e.target.value); render(); };
+  $('#dPage').onchange = e => { const np = S.pages.find(x => x.id === +e.target.value); if (np && sizeDiffers(D.t, np)) { if (!D.conv && D.t.id) D.conv = { wMm: D.t.wMm, hMm: D.t.hMm }; resizeTpl(D.t, Math.round(np.wMm), Math.round(np.hMm)); } D.p = np; render(); };
   let act = null;
   const pt = e => { const r = V1.pg.getBoundingClientRect(); return [Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)), Math.max(0, Math.min(1, (e.clientY - r.top) / r.height))]; };
   ov.addEventListener('pointerdown', e => {
@@ -2092,9 +2225,17 @@ function bindDesigner() {
     if (!t.fields.length) { toast('Add at least one box first'); return; }
     const reg = [Math.min(...t.fields.map(f => f.box[0])) - .03, Math.min(...t.fields.map(f => f.box[1])) - .03, Math.max(...t.fields.map(f => f.box[2])) + .03, Math.max(...t.fields.map(f => f.box[3])) + .03];
     const syn = new Set(S.fieldDefs.flatMap(f => f.syn.split('|').map(s => s.split(' ')[0].toUpperCase())));
+    /* the labels (anchors) are learned again from the page on screen: each one is looked for within 30 mm of where it was,
+       moved to where it is printed on this page (its cell moves with it), and dropped when this page does not print it.
+       So a template copied from another layout with Save as new no longer keeps the other layout's labels. */
+    const relearn = relearnAnchors(t, p);
     if (!t.anchors.length || (asNew && !t.anchors.some(a => a.cell))) { const labs = ENG.inBox(p.words, reg).filter(w => syn.has(w.t.toUpperCase().replace(/[:.]$/, ''))); const seen = new Set(); const an = labs.filter(w => !seen.has(w.t) && seen.add(w.t)).slice(0, 6).map(w => ({ t: w.t, b: [w.x0, w.y0, w.x1, w.y1].map(v => +v.toFixed(4)) })); if (an.length) t.anchors = an; }
     const before = new Set(S.pages.filter(x => x.tplId).map(x => x.id));
+    if (D.conv && t.id && !asNew) resizeTpl(t, D.conv.wMm, D.conv.hMm);   // back to the template's own sheet size
     if (p.real && (asNew || !t.id || !t.source || !srcFile(t))) t.source = { file: p.file, pageNo: p.pageNo, docKey: p.docKey };
+    if (asNew && t.id && p && p.file && S.templates.some(x => x.name === t.name)) {   // name not changed: still the name of the template it was copied from
+      let nm = 'New template from ' + p.file.replace(/\.pdf$/i, ''), k = 2; while (S.templates.some(x => x.name === nm)) nm = 'New template from ' + p.file.replace(/\.pdf$/i, '') + ' (' + k++ + ')'; t.name = nm;   // a copy gets its own name, from this page
+    }
     if (asNew || !t.id) { t.id = uid(); t.ver = 1; S.templates.push(t); }
     else { if (!same) t.ver++; const i = S.templates.findIndex(x => x.id === t.id); if (i < 0) S.templates.push(t); else S.templates[i] = t; }
     for (const x of S.pages) if (x.status !== 'Verified') ENG.extract(x, CTX());
@@ -2102,7 +2243,11 @@ function bindDesigner() {
     const gained = S.pages.filter(x => x.tplId === t.id && !before.has(x.id)).length;
     S.log.unshift([`Template ${t.name} v${t.ver} saved`, 'You', now()]);
     D = { p, t: JSON.parse(JSON.stringify(t)), sel: -1, mode: 'edit' };
-    render(); toast(`Saved ${t.name} v${t.ver}. ${gained ? gained + ' more pages now match.' : 'Verified pages were not changed.'}`); badges();
+    if (sizeDiffers(D.t, p)) { D.conv = { wMm: D.t.wMm, hMm: D.t.hMm }; resizeTpl(D.t, Math.round(p.wMm), Math.round(p.hMm)); }
+    const fit = p && p.quality !== 'None' ? ENG.scoreTemplate(p, t) : null, fitTxt = fit ? ` Fits this page ${(fit.score || 0).toFixed(2)}${fit.total ? ` (${fit.found} of ${fit.total} labels)` : ''}.` : '';
+    const relTxt = relearn && (relearn.moved.length || relearn.lost.length) ? ` Labels learned from this page${relearn.moved.length ? ': ' + relearn.moved.length + ' moved' : ''}${relearn.lost.length ? ', not printed here so dropped: ' + relearn.lost.join(', ') : ''}.` : '';
+    if (relearn || fit) S.log.unshift([`Template ${t.name}: fits its sample page ${fit ? (fit.score || 0).toFixed(2) : '–'}${relTxt}`, 'ExtractIQ', now()]);
+    render(); toast(`Saved ${t.name} v${t.ver}.${fitTxt}${fit && fit.score < 0.8 ? ' Only a partial fit: check the labels and boxes.' : ''}${relTxt} ${gained ? gained + ' more pages now match.' : 'Verified pages were not changed.'}`); badges();
   };
   $('#dExp').onclick = () => exportTemplates([t]);
   if ($('#dSaveV')) $('#dSaveV').onclick = () => save(false); $('#dSaveN').onclick = () => save(true);
@@ -2417,7 +2562,7 @@ V.templates = () => { const TG = tplGroups(), ord = S.templates.map((t, i) => [t
   return `<div class="wrap"><div class="vh"><div><h1>Templates</h1><p>${S.templates.length} template${S.templates.length === 1 ? '' : 's'}. Each is a set of named boxes for one title block layout and sheet size.</p></div><div class="row"><label class="btn">Import file<input type="file" id="imp" accept=".json,.zip,application/json,application/zip" hidden></label><label class="btn">Import folder<input type="file" id="impD" webkitdirectory multiple hidden></label><button class="btn" id="expAll" ${S.templates.length ? '' : 'disabled'}>Export all</button><button class="btn pri" id="newT">New template from a page</button></div></div>
   <p class="sample" style="margin:-12px 0 18px">Export saves a folder per template: <b>template.json</b> (boxes, anchors, matching rules, field settings) and a <b>source</b> folder with the PDF it was drawn on. Import the folder, its .zip, a single .json or a configuration from the old tool. A template with the same name and sheet size is updated to a new version.</p>
   ${TG.groups ? `<p class="sample tgnote" style="margin:-6px 0 18px"><b>${TG.groups} group${TG.groups > 1 ? 's' : ''} of similar templates</b>, shown in one colour each: same sheet size and the same labels or boxes, so they compete for the same sheets. Keep the best one of each group (check <i>pages matched</i> and the source PDF) and delete or disable the others.</p>` : ''}
-  <div class="tc">${ord.map(t => { const n = S.pages.filter(p => p.tplId === t.id).length, G = TG.map.get(t.id); return `<div class="tcard${G ? ' tg' : ''}"${G ? ` style="--tg:${G.c}"` : ''}>${G ? `<span class="tgb" title="Group ${G.letter}: ${G.n} similar templates. ${esc(G.why)}">${G.tag} · ${esc(G.why)}</span>` : ''}${miniSVG(t)}<div class="b"><h3>${esc(t.name)}</h3><span class="sample">v${t.ver} · ${ENG.isoSize(t.wMm, t.hMm)} ${t.wMm}×${t.hMm} mm · ${t.fields.length} fields · ${n} pages matched</span><span class="sample">${esc(t.fields.map(f => f.name).join(' · '))}</span><span class="sample src ${srcFile(t) ? 'ok' : ''}">${srcFile(t) ? 'Source PDF: ' + esc(t.source.file) + (t.source.pageNo > 1 ? ' · page ' + t.source.pageNo : '') : t.source ? 'Source PDF: ' + esc(t.source.file) + ' (not loaded, import its folder to include it)' : 'No source PDF: open it on a sheet and save to attach one'}</span><div class="row" style="margin-top:6px"><button class="btn sm" data-edit="${t.id}">Edit</button><button class="btn sm" data-dup="${t.id}">Duplicate</button><button class="btn sm" data-exp="${t.id}">Export</button><button class="btn sm" data-act="${t.id}">${t.active ? 'Disable' : 'Enable'}</button><button class="btn sm" data-tdel="${t.id}" style="color:var(--red)">Delete</button></div></div></div>`; }).join('')}<button class="tcard new" id="newT2"><span><b>+</b>New template from a page</span></button></div></div>`; };
+  <div class="tc">${ord.map(t => { const n = S.pages.filter(p => p.tplId === t.id).length, G = TG.map.get(t.id); return `<div class="tcard${G ? ' tg' : ''}"${G ? ` style="--tg:${G.c}"` : ''}>${G ? `<span class="tgb" title="Group ${G.letter}: ${G.n} similar templates. ${esc(G.why)}">${G.tag} · ${esc(G.why)}</span>` : ''}${miniSVG(t)}<div class="b"><h3><span class="tno" title="Template number">#${t.id}</span> ${esc(t.name)}</h3><span class="sample">v${t.ver} · ${ENG.isoSize(t.wMm, t.hMm)} ${t.wMm}×${t.hMm} mm · ${t.fields.length} fields · ${n} pages matched</span><span class="sample">${esc(t.fields.map(f => f.name).join(' · '))}</span><span class="sample src ${srcFile(t) ? 'ok' : ''}">${srcFile(t) ? 'Source PDF: ' + esc(t.source.file) + (t.source.pageNo > 1 ? ' · page ' + t.source.pageNo : '') : t.source ? 'Source PDF: ' + esc(t.source.file) + ' (not loaded, import its folder to include it)' : 'No source PDF: open it on a sheet and save to attach one'}</span><div class="row" style="margin-top:6px"><button class="btn sm" data-edit="${t.id}">Edit</button><button class="btn sm" data-dup="${t.id}">Duplicate</button><button class="btn sm" data-exp="${t.id}">Export</button><button class="btn sm" data-act="${t.id}">${t.active ? 'Disable' : 'Enable'}</button><button class="btn sm" data-tdel="${t.id}" style="color:var(--red)">Delete</button></div></div></div>`; }).join('')}<button class="tcard new" id="newT2"><span><b>+</b>New template from a page</span></button></div></div>`; };
 let ST = 'fields';
 V.settings = () => `<div class="wrap"><div class="vh"><div><h1>Settings</h1><p>${esc(S.ws)} · standalone · files stored in a local folder</p></div></div>
   <div class="tabs">${[['fields', 'Fields'], ['projects', 'Projects'], ['synonyms', 'Search synonyms'], ['revs', 'Revision table'], ['ai', 'AI'], ['truth', 'Correct values']].map(([k, l]) => `<a href="#settings" data-tab="${k}" class="${ST === k ? 'on' : ''}">${l}</a>`).join('')}</div>

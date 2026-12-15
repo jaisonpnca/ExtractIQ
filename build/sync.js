@@ -211,7 +211,7 @@ API.ensureRaw = async ps => {
     if (d) ex.push(`${d} already in this batch, skipped`);
     if (r) ex.push(`${r} replaced an earlier copy`);
     if (ex.length) {
-      UP.extra = ex.join(' · '); schedWs();
+      UP.extra = ex.concat(UP.extra ? [UP.extra] : []).join(' · '); schedWs();
       toast(`${UP.note} · ${UP.extra}${d ? ': ' + API.dup.slice(0, 2).join(', ') + (d > 2 ? '…' : '') : ''}${r ? '. Sheets already in the register stay there until you accept the new ones.' : ''}`);
     }
     API.kick();
@@ -458,9 +458,8 @@ const RU_DEF = {
   sheettypes: { label: 'Sheet types', key: 'Code', note: 'Worked out from the title. When several fit, the highest priority wins (a SECTION DETAIL is a detail).', cols: [['Code', 'Code', 100, 'mono'], ['Name', 'Name', 180], ['TitleKeywords', 'Title words (separate with |)', 460], ['Priority', 'Priority', 70, 'int']] },
   stages: { label: 'Stages', key: 'Code', note: 'Stage words as printed in the title block. A construction stage with a preliminary revision code (or the other way round) is flagged.', cols: [['Code', 'Code', 100, 'mono'], ['Name', 'Name', 180], ['Keywords', 'Printed as (separate with |)', 360], ['StageRank', 'Order', 60, 'int'], ['IsForConstruction', 'Construction', 80, 'bool']] },
   revisionprefixes: { label: 'Revision codes', key: 'Prefix', note: 'The letter in front of the revision number orders the series: P03 < T01 < C01. Leave the prefix empty for plain numbers 00, 01, 02.', cols: [['Prefix', 'Prefix', 70, 'mono'], ['Meaning', 'Meaning', 260], ['StageRank', 'Order', 60, 'int']] },
-  checkcodes: { label: 'Checks', key: 'Code', note: 'Every check with its weight in the "Needs attention first" order. Info checks never stop a page being auto-accepted. Turn a check off to stop it being raised.', cols: [['Code', 'Code', 150, 'mono'], ['Severity', 'Severity', 80], ['AttentionRank', 'Rank', 60, 'int'], ['ShortNote', 'Note on the list', 360], ['Stage', 'Where', 100], ['IsActive', 'On', 40, 'bool']] },
-  scales: { label: 'Scales' }
-};
+  checkcodes: { label: 'Checks', key: 'Code', note: 'Every check with its weight in the "Needs attention first" order. Info checks never stop a page being auto-accepted. Turn a check off to stop it being raised.', cols: [['Code', 'Code', 150, 'mono'], ['Severity', 'Severity', 80], ['AttentionRank', 'Rank', 60, 'int'], ['ShortNote', 'Note on the list', 360], ['Stage', 'Where', 100], ['IsActive', 'On', 40, 'bool']] }
+};   // no Scales tab: scales are not checked against a list of standard ones (15 Dec)
 API.rulesHTML = () => { setTimeout(API.paintRules); return `<p class="sub">Drawing intelligence runs on the local server after each page is saved. Change a rule, save it, and every page is checked again.</p><div class="seg" id="ruTabs">${Object.entries(RU_DEF).map(([k, d]) => `<button data-rutab="${k}" class="${RU.tab === k ? 'on' : ''}">${d.label}</button>`).join('')}</div><div id="ruBody" style="margin-top:12px"><p class="sample">Loading the rules…</p></div>`; };
 API.paintRules = async () => {
   const el = $('#ruBody'); if (!el) return;
@@ -837,6 +836,7 @@ API.runRescan = async (ps, full, what) => {
   const autoBefore = ps.filter(p => p.status === 'Auto').length;
   // progress card at the top of the workspace (same place as the upload card)
   const R = API.rs = { what, total: ps.length, done: 0, t0: performance.now(), running: true, moved: 0, toTpl: 0, note: '' };
+  const fixed = repairTemplates();   // templates whose saved labels do not fit their own source page are learned again first
   schedWs();
   try {
     for (let i = 0; i < ps.length; i++) {
@@ -854,7 +854,7 @@ API.runRescan = async (ps, full, what) => {
     if (reopened) { RG.rows = null; RG.gaps = null; }
     const autoAfter = ps.filter(p => p.status === 'Auto').length, nr = ps.filter(p => p.status === 'NeedsReview').length;
     R.note = `${pl(n)} read again · template changed on ${R.moved}${R.toTpl ? ` (${R.toTpl} now matched)` : ''} · Auto ${autoBefore} → ${autoAfter} · ${nr} need review`
-      + (reopened ? ` · ${reopened} reopened, out of the register until accepted again` : '') + (skip ? ` · ${pl(skip)} skipped: no stored words` : '');
+      + (fixed.length ? ` · labels learned again for ${fixed.length} template${fixed.length > 1 ? 's' : ''} (${fixed.map(x => x.before.toFixed(2) + ' → ' + x.after.toFixed(2)).join(', ')})` : '') + (reopened ? ` · ${reopened} reopened, out of the register until accepted again` : '') + (skip ? ` · ${pl(skip)} skipped: no stored words` : '');
     S.log.unshift([`Rescanned ${what}: ${pl(n)}${full ? ' (complete)' : ', accepted pages kept'}, template changed on ${R.moved}`, 'You', now()]);
     R.running = false; R.sec = Math.round((performance.now() - R.t0) / 1000);
     render(); badges(); API.kick();
