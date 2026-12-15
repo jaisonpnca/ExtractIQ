@@ -292,13 +292,19 @@ API.regDbHTML = tog => `<div class="wrap full"><div class="vh"><div><h1>Register
 <span id="rdtiles" class="rdsel"></span></div>
   <div class="sample" id="rdbS" style="margin:0 0 10px"></div>
   <div class="panel" style="padding:6px 10px"><div class="tw regw"><table class="regt nb"><thead id="rdh"></thead><tbody id="rdb"><tr><td style="padding:20px;color:var(--mute)">Loading…</td></tr></tbody></table></div></div>
-  <div id="rdgap"></div></div>`;
-const RCOLS = [['DrawingNumber', 'Drawing Number', 'mono nw'], ['Title', 'Title', ''], ['LatestRevision', 'Latest rev', 'nw'], ['LatestStage', 'Stage', 'nw'], ['Discipline', 'Discipline', 'nw'], ['SheetTypeCode', 'Sheet type', 'nw'], ['TemplateName', 'Template', ''], ['Levels', 'Levels', ''], ['IssueCount', 'Revisions received', 'n'], ['FileName', 'File', ''], ['PdfPath', 'PDF path', ''], ['Sheet', 'Sheet', 'nw'], ['Received', 'Received', 'nw'], ['BatchKey', 'Batch', 'nw']];
+  </div>`;
+const RCOLS = [['DrawingNumber', 'Drawing Number', 'mono nw'], ['Title', 'Title', ''], ['LatestRevision', 'Latest rev', 'nw'], ['LatestStage', 'Stage', 'nw'], ['Discipline', 'Discipline', 'nw'], ['SheetTypeCode', 'Sheet type', 'nw'], ['TemplateName', 'Template', 'nw'], ['Levels', 'Levels', 'nw'], ['IssueCount', 'Revisions received', 'n'], ['FileName', 'File', ''], ['PdfPath', 'PDF path', ''], ['Sheet', 'Sheet', 'nw'], ['Received', 'Received', 'nw'], ['BatchKey', 'Batch', 'nw']];
 /* the server sends UTC times without a Z */
 const utcDate = s => s ? new Date(/(Z|[+-]\d\d:?\d\d)$/i.test(String(s)) ? s : s + 'Z') : null;
 const fmtRecv = s => { const d = utcDate(s); return d && !isNaN(d) ? d.toLocaleString([], { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : ''; };
 const RWIN = { '24h': 864e5, '7d': 7 * 864e5 };
-const lvTxt = j => { try { return (JSON.parse(j || '[]') || []).join(', '); } catch (e) { return ''; } };
+const lvTxt = j => {
+  let L; try { L = JSON.parse(j || '[]') || []; } catch (e) { return ''; }
+  const out = []; let a = null, b = null;
+  const flush = () => { if (a != null) out.push(a === b ? String(a) : b === a + 1 ? a + ', ' + b : a + '–' + b); a = b = null; };
+  for (const v of L) { const n = /^\d+$/.test(String(v)) ? +v : null; if (n != null && b != null && n === b + 1) { b = n; continue; } flush(); if (n != null) a = b = n; else out.push(String(v)); }
+  flush(); return out.join(', ');
+};
 /* filter dropdowns beside the search box; each count allows for the other filters chosen */
 const RTILES = [['Discipline', r => r.Discipline || r.DisciplineCode || 'Unknown'], ['Stage', r => r.LatestStage || 'No stage'], ['Sheet type', r => r.SheetTypeCode || 'Unknown'],
   ['Template', r => r.TemplateName || 'No template'], ['Batch', r => r.BatchKey || 'No batch']];
@@ -317,9 +323,9 @@ const regSort = R => {
 };
 const regDbRows = () => regSort(regTiles(regBase()));
 /* every field read from the latest sheet becomes a column (Scale, Drawn by, Client, …) */
-const rcols = () => RCOLS.concat(RG.fcols || []);
+const rcols = () => RCOLS.concat(RG.fcols || []).filter(c => !(RG.hide && RG.hide.has(c[0])));
 API.regPrep = () => {
-  const skip = new Set(['drawing number', 'title', 'revision']), by = {}, order = [];
+  const skip = new Set(['drawing number', 'title', 'revision', 'stage', 'revision history']), by = {}, order = [];
   (RG.fl || []).forEach(x => {
     let v = x.Value; if (v == null && x.ValuesJson) { try { v = (JSON.parse(x.ValuesJson) || []).join('\n'); } catch (e) { v = ''; } }
     (by[x.PageId] = by[x.PageId] || {})[x.FieldName] = v ?? '';
@@ -333,13 +339,14 @@ API.regPrep = () => {
     x._q = cs.map(c => x[c[0]] ?? '').join(' ').toLowerCase();
     return x;
   });
+  RG.hide = new Set(RCOLS.concat(RG.fcols).slice(3).map(c => c[0]).filter(k => RG.rows.length && RG.rows.every(r => r[k] == null || r[k] === '' || (k === 'PdfPath' && r.PdfPath === r.FileName))));
   RG.issues = RG.rows.reduce((n, r) => n + (+r.IssueCount || 0), 0);
 };
 const regDbN = R => { let n = 0; R.forEach(r => { for (let i = 15; i >= 1; i--) if (r['R' + i]) { n = Math.max(n, i); break; } }); return n; };
 API.paintRegDb = async () => {
   const body = $('#rdb'); if (!body) return;
   if (!RG.rows) {
-    try { [RG.rows, RG.gaps, RG.fl] = await Promise.all([API.req('GET', '/register'), API.req('GET', '/register/gaps'), API.req('GET', '/register/fields').catch(() => [])]); API.regPrep(); }
+    try { [RG.rows, RG.gaps, RG.fl] = await Promise.all([API.req('GET', '/register'), Promise.resolve([]), API.req('GET', '/register/fields').catch(() => [])]); API.regPrep(); }
     catch (e) { body.innerHTML = `<tr><td style="padding:20px;color:var(--red)">The register could not be loaded: ${esc(e.message)}</td></tr>`; return; }
     if (!$('#rdb')) return;
   }
@@ -355,13 +362,13 @@ API.paintRegDb = async () => {
   const R = regSort(regTiles(base)), n = regDbN(R), shown = R.slice(0, RG.lim || 500);
   const th = c => `<th class="${c[2] === 'n' ? 'n' : ''}${RG.sk === c[0] ? ' on' : ''}" data-rsort="${esc(c[0])}" title="Sort by ${esc(c[1])}">${esc(c[1])}${RG.sk === c[0] ? (RG.sd > 0 ? ' ▲' : ' ▼') : ''}</th>`;
   $('#rdh').innerHTML = `<tr><th class="n sn">#</th>${RCOLS.slice(0, 3).map(th).join('')}${Array.from({ length: n }, (_, i) => `<th class="rc">R${i + 1}</th>`).join('')}${rcols().slice(3).map(th).join('')}</tr>`;
-  const td = (r, c) => `<td class="${c[2]}" ${c[0] === 'FileName' || c[0] === 'PdfPath' ? 'style="overflow-wrap:anywhere;min-width:200px"' : ''}>${esc(r[c[0]] ?? '')}</td>`;
-  $('#rdb').innerHTML = shown.map((r, ri) => `<tr data-rdw="${r.DrawingId}" style="cursor:pointer" title="Show everything read from this drawing"><td class="n sn">${ri + 1}</td>${RCOLS.slice(0, 3).map(c => td(r, c)).join('')}${(() => { const pp = pageById(r.LatestPageKey), o = pp ? oldestFirst(pp) : [], L = pp && pp.revs && pp.revs.latest; return Array.from({ length: n }, (_, i) => { const x = o[i], code = x ? x.rev : r['R' + (i + 1)]; return code ? `<td class="rc ${(x ? x === L : code === r.LatestRevision) ? 'lt' : ''}" title="${esc(x ? [x.desc, x.by].filter(Boolean).join(' · ') : '')}"><b>${esc(code)}</b><span>${esc(x ? x.date : '')}</span></td>` : '<td class="rc"></td>'; }).join(''); })()}${rcols().slice(3).map(c => td(r, c)).join('')}</tr>`).join('')
+  const td = (r, c) => `<td class="${c[2]}" ${c[0] === 'FileName' || c[0] === 'PdfPath' ? 'style="min-width:440px"' : ''}>${esc(r[c[0]] ?? '')}</td>`;
+  $('#rdb').innerHTML = shown.map((r, ri) => `<tr data-rdw="${r.DrawingId}" style="cursor:pointer" title="Show everything read from this drawing"><td class="n sn">${ri + 1}</td>${RCOLS.slice(0, 3).map(c => td(r, c)).join('')}${(() => { const pp = pageById(r.LatestPageKey), o = pp ? oldestFirst(pp) : [], L = pp && pp.revs && pp.revs.latest; return Array.from({ length: n }, (_, i) => { const x = o[i], code = x ? x.rev : r['R' + (i + 1)]; return code ? `<td class="rc ${(x ? x === L : code === r.LatestRevision) ? 'lt' : ''}" title="${esc(x ? [x.desc, x.by].filter(Boolean).join(' · ') : '')}"><b>${esc(code)}</b><span>${esc(x ? String(x.date || '').replace(/\s+/g, '') : '')}</span></td>` : '<td class="rc"></td>'; }).join(''); })()}${rcols().slice(3).map(c => td(r, c)).join('')}</tr>`).join('')
     + (R.length > shown.length ? `<tr><td colspan="${rcols().length + n + 1}" style="padding:12px 16px"><button class="btn sm" id="rdMore">Show ${Math.min(500, R.length - shown.length)} more</button> <span class="sample">${shown.length} of ${R.length} shown</span></td></tr>` : '')
     || `<tr><td colspan="${rcols().length + n + 1}" style="color:var(--mute);padding:20px">${RG.rows.length ? 'No drawings match.' : 'Nothing saved yet. Accept pages in the Workspace and they are saved here.'}</td></tr>`;
   $('#rdbS').textContent = `${R.length} of ${RG.rows.length} drawings · ${RG.issues || 0} revisions received · R columns come from the revision table of the latest sheet`;
   const G = RG.gaps || [];
-  $('#rdgap').innerHTML = G.length ? `<div class="panel" style="margin-top:14px"><h3 style="margin:0 0 6px">Gaps in sheet numbers</h3><p class="sample" style="margin:0 0 8px">Sheet numbers missing between verified drawings of the same series.</p>${G.map(g => `<div class="gap"><span class="mono">${esc([g.ProjectCode, g.DisciplineCode, g.ZoneCode, g.SeriesCode].filter(Boolean).join('-'))}</span><b>${g.MissingFrom === g.MissingTo ? 'sheet ' + g.MissingFrom : 'sheets ' + g.MissingFrom + '–' + g.MissingTo}</b></div>`).join('')}</div>` : '';
+  if ($('#rdgap')) $('#rdgap').innerHTML = G.length ? `<div class="panel" style="margin-top:14px"><h3 style="margin:0 0 6px">Gaps in sheet numbers</h3><p class="sample" style="margin:0 0 8px">Sheet numbers missing between verified drawings of the same series.</p>${G.map(g => `<div class="gap"><span class="mono">${esc([g.ProjectCode, g.DisciplineCode, g.ZoneCode, g.SeriesCode].filter(Boolean).join('-'))}</span><b>${g.MissingFrom === g.MissingTo ? 'sheet ' + g.MissingFrom : 'sheets ' + g.MissingFrom + '–' + g.MissingTo}</b></div>`).join('')}</div>` : '';
 };
 /* a drawing of the register: the sheet beside everything read from it, and every revision received (no checks or warnings) */
 API.regPopup = async (id, pageKey) => {

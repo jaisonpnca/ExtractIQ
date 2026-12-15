@@ -30,7 +30,7 @@ rep("PDF.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs
 
 // name and server status in the menu
 rep('<title>', '<title>', 1);
-rep('<span class="lbl">ExtractIQ<small>SOBHA CDE · V3</small></span>', '<span class="lbl">ExtractIQ<small>Concept · local server</small></span>');
+rep('<span class="lbl">ExtractIQ<small>SOBHA CDE · V3</small></span>', '<span class="lbl">ExtractIQ<small>Drawing register</small></span>');
 rep('<div class="me" title="Jaison Pallivilayil Raju">', '<div class="srv off" id="srv"><i></i><span class="lbl">Connecting…</span></div><div class="me" title="Jaison Pallivilayil Raju">');
 
 // styles for the new parts
@@ -88,8 +88,6 @@ rep('<div class="n">${pct(v)}</div></div>`).join(\'\')}</div>', '<div class="n">
 rep('<p class="sub">Fill in with the measured runs on Day 6</p>', '<p class="sub">${API.benchSub()}</p>');
 rep('<thead><tr><th>Method</th><th class="n">Minutes</th><th class="n">Fields correct</th></tr></thead><tbody>${S.bench.map(b => `<tr><td>${esc(b.m)}</td><td class="n">${b.min}</td><td class="n">${b.m === \'ExtractIQ\' ? pct(acc.all) : b.acc}</td></tr>`).join(\'\')}</tbody>',
   '${API.benchTable(acc)}');
-rep('Benchmark minutes are placeholders until the measured runs." :',
-  "\" + (API.benchPlaceholder() ? 'Benchmark minutes are placeholders until the measured runs.' : '') :");
 rep('standalone · files stored in a local folder', 'local server · files and data stay on this server · developed and owned by Jaison Pallivilayil Raju');
 
 // workspace: Rescan and Clear buttons at the top, next to Choose files / Choose folder (the register itself has no clear button)
@@ -117,7 +115,6 @@ rep("  ws: 'PNCA Design Technology',", "  ws: 'ExtractIQ',");
 rep('<small>Design Technology</small>', '<small>Developer · Owner</small>');
 rep('(PW - M - 60).toFixed(2)} ${(M - 8).toFixed(2)} Td (${pe(`Page ${i + 1} of ${pages.length}`)})', '(PW - M - 150).toFixed(2)} ${(M - 8).toFixed(2)} Td (${pe(`ExtractIQ · Page ${i + 1} of ${pages.length}`)})');
 
-rep('<h1>Workspace</h1><p>Upload, match and review in one place</p>', '<h1>ExtractIQ</h1><p>Workspace · upload, match and review in one place</p>');
 
 // start: load from the local server first, then draw the app
 rep('window.XIQ = { S, UP, WS, val, pageRecord, cells: id => cellsFor(pageById(id)) }; /* handle for the browser console */\nrender();',
