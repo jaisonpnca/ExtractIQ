@@ -51,9 +51,10 @@ rep('</style>', [
 rep("(page.minConf >= 0.9 && !flags.some(x => !isLogic(x))) ? 'Auto' : 'NeedsReview'",
   "(page.minConf >= 0.9 && !flags.some(x => !isLogic(x)) && !(page.sflags || []).some(x => x.sev !== 'Info' && !isLogic(x))) ? 'Auto' : 'NeedsReview'");
 
-// server checks in "What to check"
+// server checks in "What to check". Info checks (scale, discipline, title changed, sheet gap…) never stop a page: they are left
+// out on auto-accepted and accepted pages, and shown grey as notes on pages that need review
 rep("    const low = Object.entries(p.fields || {}).filter(([, f]) => f.req && f.conf < 0.9",
-  "    (p.sflags || []).forEach(f => add(f.rank || 50, f.sev === 'Error' ? 'err' : 'warn', f.note || f.code.toLowerCase().replace(/_/g, ' '), f.msg));\n" +
+  "    (p.sflags || []).forEach(f => { if (f.sev === 'Info' && p.status !== 'NeedsReview') return; add(f.rank || 50, f.sev === 'Error' ? 'err' : f.sev === 'Info' ? 'info' : 'warn', f.note || f.code.toLowerCase().replace(/_/g, ' '), f.msg); });\n" +
   "    const low = Object.entries(p.fields || {}).filter(([, f]) => f.req && f.conf < 0.9");
 
 // keep the value that was read before a person changed it
@@ -117,10 +118,6 @@ rep('<small>Design Technology</small>', '<small>Developer · Owner</small>');
 rep('(PW - M - 60).toFixed(2)} ${(M - 8).toFixed(2)} Td (${pe(`Page ${i + 1} of ${pages.length}`)})', '(PW - M - 150).toFixed(2)} ${(M - 8).toFixed(2)} Td (${pe(`ExtractIQ · Page ${i + 1} of ${pages.length}`)})');
 
 rep('<h1>Workspace</h1><p>Upload, match and review in one place</p>', '<h1>ExtractIQ</h1><p>Workspace · upload, match and review in one place</p>');
-
-// batch ids must stay unique after a batch is cleared (they used to be counted from the number of batches)
-rep("'B-0' + (194 + S.batches.length)",
-  "'B-0' + Math.max(194 + S.batches.length, 1 + Math.max((typeof API !== 'undefined' && API.batchFloor) || 0, ...S.batches.map(b => parseInt(String(b.id).slice(3)) || 0)))", 2);
 
 // start: load from the local server first, then draw the app
 rep('window.XIQ = { S, UP, WS, val, pageRecord, cells: id => cellsFor(pageById(id)) }; /* handle for the browser console */\nrender();',

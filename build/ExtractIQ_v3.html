@@ -482,6 +482,7 @@ body.still .blob{animation-play-state:paused}
 .mo.rp .body{grid-template-columns:minmax(0,1fr) 480px}.rpd{border-radius:20px;display:flex;flex-direction:column;min-height:0;overflow:hidden}.rpd .rpf{cursor:pointer}.rpd .rpf:hover input,.rpd .rpf:hover textarea{border-color:var(--gold)}.rpd input[readonly],.rpd textarea[readonly]{cursor:pointer}.rpd .rvt input{cursor:inherit}.rpd .rpt td,.rpd .rpt th{padding:5px 8px}.rpd .rploc{color:var(--mute);font-size:11.5px;font-family:"JetBrains Mono",monospace}.rpd h4{margin:6px 0 0;font:600 13px Inter,sans-serif}
 .rpt{width:100%;font-size:12.5px;border-collapse:collapse}.rpt th{text-align:left;color:var(--mute);font-weight:500;padding:4px 6px}.rpt td{padding:5px 6px;border-top:1px solid var(--line);vertical-align:top}.rpt tr.lt td{background:rgba(214,179,110,.16)}
 @media(max-width:1000px){.mo.rp .body{grid-template-columns:minmax(0,1fr)}}
+.tcard.tg{border:2px solid var(--tg);position:relative}.tcard .tgb{display:block;margin:10px 10px 0;padding:4px 10px;border-radius:999px;background:var(--tg);color:#fff;font-size:11.5px;font-weight:600;width:max-content;max-width:calc(100% - 20px)}
 .tcard .src{font-size:11.5px}.tcard .src.ok{color:var(--ok)}
 
 /* field labels as chips */
@@ -508,6 +509,7 @@ body.still .blob{animation-play-state:paused}
 .chi b{font-size:13px}.chi span{font-size:12px;color:var(--mute)}
 .chi.err{border-color:var(--red);background:var(--reds)}.chi.err b{color:var(--red)}
 .chi.warn{border-color:#e09a3e;background:var(--ambs)}.chi.warn b{color:var(--amb)}
+.chi.info{border-color:var(--line2);background:rgba(0,0,0,.03)}.chi.info b{color:var(--mute);font-weight:500}
 .chk.ok{background:var(--oks);border-color:transparent}.chk.ok b{color:var(--ok);font-size:13px}.chk.ok span{font-size:12px;color:var(--mute)}
 /* template editor: cards keep their size, long values scroll inside */
 .fl>.fr{flex:none;position:relative;overflow:hidden;isolation:isolate}
@@ -1121,25 +1123,56 @@ function captureRaw(tc, vp, Util, pg, annots) {
   return { fonts, items, annots: an, page: { rotation: pg.rotate || 0, view: pg.view, user_unit: pg.userUnit || 1, width_pt: r2(vp.width), height_pt: r2(vp.height) } };
 }
 
-const UP = { total: 0, done: 0, pages: 0, failed: 0, errors: [], running: false, t0: 0, bid: null, skipped: 0 };
+const UP = { total: 0, done: 0, pages: 0, failed: 0, errors: [], running: false, t0: 0, bid: null, skipped: 0, note: '', extra: '', list: [], next: 0, drops: 0 };
+/* batch numbers are never used twice, also after a batch is cleared: the highest number used is remembered */
+function newBatchId() {
+  let hi = 193; try { hi = Math.max(hi, +localStorage.getItem('xiq.batchHigh') || 0); } catch (e) { }
+  for (const b of S.batches) hi = Math.max(hi, parseInt(String(b.id).slice(2), 10) || 0);
+  for (const p of S.pages) hi = Math.max(hi, parseInt(String(p.batch || '').slice(2), 10) || 0);
+  if (typeof API !== 'undefined') hi = Math.max(hi, API.batchFloor || 0);
+  hi++; try { localStorage.setItem('xiq.batchHigh', String(hi)); } catch (e) { }
+  return 'B-' + String(hi).padStart(4, '0');
+}
+/* one batch per workspace: every drop joins the upload batch that has pages in the workspace. Clear workspace ends it,
+   and the next drop starts a new batch. (Template source PDFs keep their own batch.) */
+function openBatch() {
+  let best = null, hi = -1;
+  for (const p of S.pages) { const n = parseInt(String(p.batch || '').slice(2), 10) || 0; if (n > hi) { const b = S.batches.find(x => x.id === p.batch); if (b && b.name !== 'Template sources') { hi = n; best = b; } } }
+  return best;
+}
+/* Files dropped while others are still being read join them: same batch, same progress, read together (no waiting). */
 async function readFiles(files) {
   if (!PDF) { toast('The PDF reader could not load. Check the connection and reload.'); return; }
-  if (UP.running) { toast('A batch is still being read. Drop the next files when it finishes.'); return; }
   let list = [...files].filter(isPdf); if (!list.length) { toast('No PDF files in that selection'); return; }
   const skipped = Math.max(0, list.length - MAX_FILES); list = list.slice(0, MAX_FILES);
-  const bid = 'B-0' + (194 + S.batches.length); S.batches.push({ id: bid, name: 'Upload ' + now(), files: list.length, at: 'Today ' + now() });
-  Object.assign(UP, { total: list.length, done: 0, pages: 0, failed: 0, errors: [], running: true, t0: performance.now(), bid, skipped });
-  WS.batch = bid; WS.sel = null; WS.filter = 'all'; WS.tf = 'all'; WS.q = '';
+  if (skipped) toast(`Reading the first ${MAX_FILES} files of this drop. ${skipped} more were left out: drop them again.`);
+  if (UP.running) {
+    UP.list.push(...list); UP.total += list.length; UP.skipped += skipped; UP.drops++;
+    const B = S.batches.find(b => b.id === UP.bid); if (B) B.at = 'Today ' + now();
+    UP.spawn();
+    if (!skipped) toast(`${list.length} more file${list.length === 1 ? '' : 's'} added to ${UP.bid}: read together with the others (${UP.total - UP.done} to go).`);
+    schedWs(); return;
+  }
+  let B = openBatch(); const joined = !!B;
+  if (B) B.at = 'Today ' + now();
+  else { B = { id: newBatchId(), name: 'Upload ' + now(), files: 0, at: 'Today ' + now() }; S.batches.push(B); }
+  const bid = B.id;
+  Object.assign(UP, { total: list.length, done: 0, pages: 0, failed: 0, errors: [], running: true, t0: performance.now(), bid, skipped, note: '', extra: '', list, next: 0, drops: 1 });
+  WS.batch = bid; WS.filter = 'all'; WS.tf = 'all'; WS.q = ''; if (!joined) WS.sel = null;
   if (location.hash !== '#upload') location.hash = 'upload'; else render();
-  if (skipped) toast(`Reading the first ${MAX_FILES} files. ${skipped} more were left out: drop them as the next batch.`);
-  let next = 0;
-  const work = async () => { while (next < list.length) { const f = list[next++]; await readOne(f, bid); UP.done++; schedWs(); } };
-  await Promise.all(Array.from({ length: Math.min(POOL, list.length) }, work));
-  for (const p of S.pages) if (p.batch === bid) ENG.checks(p, CTX());
-  UP.running = false;
+  const workers = new Set();
+  const work = async () => { while (UP.next < UP.list.length) { const f = UP.list[UP.next++]; await readOne(f, bid); UP.done++; schedWs(); } };
+  UP.spawn = () => { while (workers.size < POOL && UP.next < UP.list.length) { const w = work(); workers.add(w); w.finally(() => workers.delete(w)); } };
+  UP.spawn();
+  while (workers.size) await Promise.race([...workers]);   // a drop made meanwhile starts more workers; wait for all of them
+  S.pages.forEach(p => ENG.checks(p, CTX()));   // the whole workspace: a duplicate between two drops is flagged on both pages
   const bp = S.pages.filter(p => p.batch === bid);
-  S.log.unshift([`Read ${bp.length} pages from ${list.length} files (${bid})`, 'ExtractIQ', now()]);
-  { const n = bp.length, m = bp.filter(p => p.tplId).length, r = bp.filter(p => p.status === 'NeedsReview').length; toast(`${n} page${n === 1 ? '' : 's'} read. ${m} matched a template, ${r} need${r === 1 ? 's' : ''} review.`); }
+  B.files = new Set(bp.map(p => p.docKey)).size;
+  UP.running = false; UP.list = [];
+  S.log.unshift([`Read ${UP.pages} pages from ${UP.total} files into ${bid}${joined || UP.drops > 1 ? ` (now ${bp.length} pages)` : ''}`, 'ExtractIQ', now()]);
+  { const n = UP.pages, m = bp.filter(p => p.tplId).length, r = bp.filter(p => p.status === 'NeedsReview').length;
+    UP.note = `${n} page${n === 1 ? '' : 's'} read from ${UP.total} file${UP.total === 1 ? '' : 's'}${UP.drops > 1 ? ` (${UP.drops} drops)` : ''}${UP.failed ? `, ${UP.failed} file${UP.failed === 1 ? '' : 's'} could not be read` : ''}`;
+    toast(`${UP.note}. ${bid} has ${bp.length} page${bp.length === 1 ? '' : 's'}: ${m} matched a template, ${r} need${r === 1 ? 's' : ''} review.`); }
   schedWs(true); badges();
 }
 async function readOne(f, bid) {
@@ -1486,7 +1519,7 @@ V.upload = () => {
     <div class="fbox ${WS.fopen ? 'open' : ''}" id="wFB"><button class="fhead" data-fo="1"><span>Filters</span><span class="fsum" id="wFS"></span><svg class="chev" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"/></svg></button>
      <div class="fbody"><div class="flab">Status</div><div class="fchips" id="wF"></div><div class="flab">Template</div><div class="fchips" id="wT"></div>
      <div class="flab">Group by</div><div class="seg full" id="wG">${[['none', 'None'], ['status', 'Status'], ['tpl', 'Template']].map(([k, l]) => `<button data-grp="${k}" class="${WS.group === k ? 'on' : ''}">${l}</button>`).join('')}</div><div class="flab">Sort by</div><select class="sel sm" id="wS" aria-label="Sort"><option value="att">Needs attention first</option><option value="read">Read order</option><option value="conf">Lowest confidence first</option><option value="name">File name</option><option value="dwg">Drawing number</option></select></div></div>
-    <div class="row" style="flex-wrap:nowrap"><button class="btn sm" id="wAccAll" style="flex:1;justify-content:center">Accept auto</button><button class="btn sm" id="wDlB" title="Download all raw data of this batch as JSON Lines">⤓ Data</button></div>
+    <div class="row" style="flex-wrap:nowrap"><button class="btn sm" id="wAccAll" style="flex:1;justify-content:center" title="Accept many pages at once: choose Auto-accepted, Logic review or Needs review with warnings only">Accept…</button><button class="btn sm" id="wDlB" title="Download all raw data of this batch as JSON Lines">⤓ Data</button></div>
    </div><div class="wlist rqv2" id="wlist"></div></aside>
    <section class="wv" id="wsv"></section>
    <aside class="wd" id="wsd" aria-label="Extracted data"></aside></div></div>`;
@@ -1506,7 +1539,8 @@ function paintChips() {
   $('#wFS').innerHTML = act.length ? esc(act.join(' · ')) + ' <a href="#" data-fclr="1">clear</a>' : `<span>${wsPages().length} pages</span>`;
   const all = batchPages(), ve = all.filter(p => p.status === 'Verified').length, nr = all.filter(p => p.status === 'NeedsReview').length, au = all.filter(p => p.status === 'Auto').length;
   $('#wP').innerHTML = `<div class="row" style="justify-content:space-between"><span><b>${ve}</b> of ${all.length} verified</span><span>${nr} to review</span></div><div class="stk"><i style="width:${ve / Math.max(1, all.length) * 100}%;background:#151515"></i><i style="width:${au / Math.max(1, all.length) * 100}%;background:#d6b36e"></i><i style="width:${nr / Math.max(1, all.length) * 100}%;background:#e08a4a"></i></div>`;
-  const a = $('#wAccAll'); if (a) { const n = bp.filter(p => p.status === 'Auto' && tOk(p, WS.tf)).length; a.textContent = n ? `Accept ${n} auto-accepted` : 'Nothing auto-accepted'; a.disabled = !n; }
+  /* the count needs every page's checks: not worked out while files are being read (this runs several times a second then) */
+  const a = $('#wAccAll'); if (a) { if (UP.running) { a.textContent = 'Accept…'; a.disabled = false; } else { const n = bp.filter(p => p.status !== 'Verified' && tOk(p, WS.tf) && accKind(p) !== 'err').length; a.textContent = n ? `Accept… (${n} can be accepted)` : 'Nothing to accept'; a.disabled = !n; } }
 }
 const rowDot = p => p.status === 'Verified' ? 'var(--ok)' : p.quality === 'None' ? 'var(--red)' : confCol(p.minConf);
 function itemHTML(p) {
@@ -1528,7 +1562,7 @@ function groupsOf(ps) {
 function groupHead(g) {
   const ids = g.ps.map(p => p.id).join(','), au = g.ps.filter(p => p.status === 'Auto').length, col = !!WS.col[g.key];
   let title, tag, acts = '';
-  if (g.k === 'st') { title = g.label; tag = `<span class="gdot ${g.cls}"></span>`; if (g.st === 'Auto' || g.st === 'Logic') acts = `<button class="btn sm" data-gacc="${ids}">Accept all ${au}</button>`; }
+  if (g.k === 'st') { title = g.label; tag = `<span class="gdot ${g.cls}"></span>`; if (g.st === 'Auto' || g.st === 'Logic') acts = `<button class="btn sm" data-gacc="${ids}" data-gk="${g.st === 'Logic' ? 'logic' : 'auto'}">Accept all ${au}</button>`; }
   else {
     title = g.t ? esc(g.t.name) + ' v' + g.t.ver : g.k === 'none' ? 'No template' : 'No text layer';
     tag = `<span class="gdot ${g.k === 'auto' ? 'p-ok' : g.k === 'sug' ? 'p-warn' : 'p-err'}"></span>`;
@@ -1656,17 +1690,49 @@ function acceptPage(p) {
   if (WS.filter === 'all' && WS.group !== 'status') updateItem(p); else rebuildList();
   paintChips(); badges(); selectPage(nxt ? nxt.id : p.id);
 }
-function acceptAuto(ps) {
-  const a = ps.filter(p => p.status === 'Auto'); if (!a.length) return;
-  a.forEach(p => p.status = 'Verified'); S.log.unshift([`Approved ${a.length} auto-accepted pages`, 'You', now()]);
-  render(); toast(`${a.length} pages accepted`, () => a.forEach(p => p.status = 'Auto'));
+/* Accept…: the person picks which kinds of page to accept at once. Pages with errors (missing value, duplicate number,
+   revision mismatch, no text) are never accepted in bulk: they are checked one by one. */
+const accKind = p => p.status === 'Verified' ? null : hasLogic(p) ? 'logic' : p.status === 'Auto' ? 'auto'
+  : (p.quality === 'None' || attention(p).items.some(i => i.sev === 'err')) ? 'err' : 'warn';
+const ACC_KINDS = [['auto', 'Auto-accepted', 'Every check passed and every required value was read with good confidence.'],
+  ['logic', 'Logic review', 'Values were read well, but the drawing disagrees with itself or the register: revision order or dates, stage and revision code, an older revision.'],
+  ['warn', 'Needs review, warnings only', 'Low confidence, template not found or partly matched, value format, revision table warnings. No errors.']];
+function acceptPick(pre, scopes) {
+  let si = 0; const pick = new Set([pre || 'auto']), pl = k => `${k} page${k === 1 ? '' : 's'}`;
+  const box = document.createElement('div'); box.className = 'mo show';
+  const paint = () => {
+    const cnt = { auto: 0, logic: 0, warn: 0, err: 0 }; scopes[si][1].forEach(p => { const k = accKind(p); if (k) cnt[k]++; });
+    const tot = [...pick].reduce((a, k) => a + cnt[k], 0);
+    box.innerHTML = `<div class="panel" style="width:min(560px,100%);display:grid;gap:10px">
+    <h3 style="margin:0">Accept pages</h3>
+    ${scopes.length > 1 ? `<div class="row" style="gap:6px">${scopes.map((s, i) => `<button class="btn sm${i === si ? ' pri' : ''}" data-asc="${i}">${esc(s[0])}</button>`).join('')}</div>` : `<p class="sample" style="margin:0">${esc(scopes[0][0])}</p>`}
+    ${ACC_KINDS.map(([k, l, d]) => `<label style="display:flex;gap:10px;align-items:flex-start;padding:9px 12px;border:1px solid var(--line);border-radius:14px;cursor:${cnt[k] ? 'pointer' : 'default'};background:rgba(255,255,255,.6)${cnt[k] ? '' : ';opacity:.55'}"><input type="checkbox" data-ak="${k}" style="margin-top:3px"${pick.has(k) && cnt[k] ? ' checked' : ''}${cnt[k] ? '' : ' disabled'}><span style="flex:1;display:grid;gap:2px"><span><b>${l}</b> · ${pl(cnt[k])}</span><span class="sample">${d}</span></span></label>`).join('')}
+    ${cnt.err ? `<p class="sample" style="margin:0;color:var(--red)">${pl(cnt.err)} with errors ${cnt.err === 1 ? 'is' : 'are'} not included (missing value, duplicate number, revision mismatch, no text). Check ${cnt.err === 1 ? 'it' : 'them'} one by one.</p>` : ''}
+    <div class="row" style="justify-content:flex-end;gap:8px"><button class="btn" data-aok="0">Cancel</button><button class="btn pri" data-aok="1"${tot ? '' : ' disabled'}>Accept ${pl(tot)}</button></div></div>`;
+  };
+  paint(); document.body.appendChild(box);
+  box.onclick = e => {
+    if (e.target === box) { box.remove(); return; }
+    const sc = e.target.closest('[data-asc]'); if (sc) { si = +sc.dataset.asc; paint(); return; }
+    const ck = e.target.closest('[data-ak]'); if (ck) { if (ck.checked) pick.add(ck.dataset.ak); else pick.delete(ck.dataset.ak); paint(); return; }
+    const ok = e.target.closest('[data-aok]'); if (!ok || ok.disabled) return;
+    box.remove(); if (ok.dataset.aok === '1') acceptMany(scopes[si][1].filter(p => pick.has(accKind(p))));
+  };
+}
+function acceptMany(a) {
+  if (!a.length) return;
+  const prev = a.map(p => [p, p.status, p.projId]);
+  a.forEach(p => { p.status = 'Verified'; ENG.checks(p, CTX()); p.status = 'Verified'; });
+  S.log.unshift([`Accepted ${a.length} page${a.length === 1 ? '' : 's'} at once`, 'You', now()]);
+  render(); badges();
+  toast(`${a.length} page${a.length === 1 ? '' : 's'} accepted`, () => { prev.forEach(([p, , pj]) => { p.status = null; p.projId = pj; ENG.checks(p, CTX()); }); render(); badges(); });
 }
 function paintUpst() {
   const el = $('#upst'); if (!el) return; if (!UP.total) { el.innerHTML = ''; return; }
   const sec = (performance.now() - UP.t0) / 1000, rate = UP.done / Math.max(sec, .001), left = UP.running && UP.done ? Math.round((UP.total - UP.done) / rate) : 0;
   const bp = S.pages.filter(p => p.batch === UP.bid), m = bp.filter(p => p.tplId).length, nr = bp.filter(p => p.status === 'NeedsReview').length;
   const fmt = s => s >= 60 ? Math.floor(s / 60) + ' min ' + (s % 60) + ' s' : s + ' s';
-  el.innerHTML = `<div class="upst"><div class="row" style="justify-content:space-between;gap:6px 14px"><b>${esc(UP.bid)} · ${UP.running ? `Reading ${UP.done} of ${UP.total} files` : `${UP.total} files read in ${fmt(Math.round(sec))}`}</b><span class="sample">${UP.pages} pages · ${m} matched · ${nr} need review${UP.failed ? ` · <span style="color:var(--red)" title="${esc(UP.errors.map(e => e.file + ': ' + e.err).join('\n'))}">${UP.failed} could not be read</span>` : ''}${UP.running && left ? ' · about ' + fmt(left) + ' left' : ''}${!UP.running && nr ? ` · <a href="#" data-f="NeedsReview" data-fb="${UP.bid}">show them</a>` : ''}</span></div><div class="bar"><i style="width:${UP.done / UP.total * 100}%"></i></div></div>`;
+  el.innerHTML = `<div class="upst"><div class="row" style="justify-content:space-between;gap:6px 14px"><b>${esc(UP.bid)} · ${UP.running ? `Reading ${UP.done} of ${UP.total} files` : `${UP.total} files read in ${fmt(Math.round(sec))}`}</b><span class="sample">${UP.pages} pages read${UP.extra ? ' · ' + esc(UP.extra) : ''} · batch ${bp.length} pages, ${m} matched, ${nr} need review${UP.drops > 1 ? ` · ${UP.drops} drops` : ''}${UP.failed ? ` · <span style="color:var(--red)" title="${esc(UP.errors.map(e => e.file + ': ' + e.err).join('\n'))}">${UP.failed} could not be read</span>` : ''}${UP.running && left ? ' · about ' + fmt(left) + ' left' : ''}${!UP.running && nr ? ` · <a href="#" data-f="NeedsReview" data-fb="${UP.bid}">show them</a>` : ''}</span></div><div class="bar"><i style="width:${UP.done / UP.total * 100}%"></i></div></div>`;
 }
 let wsT = null, wsFull = false;
 function schedWs(full) {
@@ -1893,7 +1959,7 @@ async function importTemplates(input) {
   }
   /* read the source PDFs so each template opens on its own sheet in the editor */
   if (want.length && PDF) {
-    const bid = 'B-0' + (194 + S.batches.length); S.batches.push({ id: bid, name: 'Template sources', files: want.length, at: 'Today ' + now() });
+    const bid = newBatchId(); S.batches.push({ id: bid, name: 'Template sources', files: want.length, at: 'Today ' + now() });
     for (const w of want) { const before = S.pages.length; await readOne(w.f, bid); const pg = S.pages.slice(before).find(p => p.pageNo === ((w.t.source && w.t.source.pageNo) || 1)) || S.pages[before]; if (pg) { w.t.source = { file: pg.file, pageNo: pg.pageNo, docKey: pg.docKey }; srcRead++; } }
   }
   for (const p of S.pages) if (p.status !== 'Verified') ENG.extract(p, CTX()); S.pages.forEach(p => ENG.checks(p, CTX()));
@@ -2321,9 +2387,37 @@ const miniSVG = t => {
   const X = x => ox + (x - r[0]) * t.wMm * s, Y = y => oy + (y - r[1]) * t.hMm * s;
   return `<svg class="pv" viewBox="0 0 300 170" aria-label="Boxes of ${esc(t.name)}"><rect x="${X(r[0])}" y="${Y(r[1])}" width="${rw * s}" height="${rh * s}" fill="#fff" stroke="#e3e0d9"/>${t.fields.map((f, i) => `<rect x="${X(f.box[0])}" y="${Y(f.box[1])}" width="${Math.max(2, (f.box[2] - f.box[0]) * t.wMm * s)}" height="${Math.max(2, (f.box[3] - f.box[1]) * t.hMm * s)}" rx="1.5" fill="${COLORS[i % COLORS.length]}" fill-opacity=".14" stroke="${COLORS[i % COLORS.length]}"/>`).join('')}</svg>`;
 };
-V.templates = () => `<div class="wrap"><div class="vh"><div><h1>Templates</h1><p>${S.templates.length} template${S.templates.length === 1 ? '' : 's'}. Each is a set of named boxes for one title block layout and sheet size.</p></div><div class="row"><label class="btn">Import file<input type="file" id="imp" accept=".json,.zip,application/json,application/zip" hidden></label><label class="btn">Import folder<input type="file" id="impD" webkitdirectory multiple hidden></label><button class="btn" id="expAll" ${S.templates.length ? '' : 'disabled'}>Export all</button><button class="btn pri" id="newT">New template from a page</button></div></div>
+/* templates that compete for the same sheets: same sheet size and either the same printed labels in the same places
+   or nearly the same boxes. Shown in one colour on the Templates page so duplicates can be found and deleted. */
+function tplGroups() {
+  const T = S.templates, mm = (t, b) => [(b[0] + b[2]) / 2 * t.wMm, (b[1] + b[3]) / 2 * t.hMm];
+  const sameSize = (a, b) => Math.abs(a.wMm - b.wMm) <= Math.max(a.tol || 5, b.tol || 5) && Math.abs(a.hMm - b.hMm) <= Math.max(a.tol || 5, b.tol || 5);
+  const near = (a, ba, b, bb, lim) => { const p = mm(a, ba), q = mm(b, bb); return Math.hypot((a.wMm - p[0]) - (b.wMm - q[0]), (a.hMm - p[1]) - (b.hMm - q[1])) <= lim; };   // measured from the bottom-right corner
+  const sameLabels = (a, b) => { const A = a.anchors || [], B = b.anchors || []; return A.length > 0 && A.length === B.length && A.every(x => B.some(y => y.t.toUpperCase() === x.t.toUpperCase() && near(a, x.b, b, y.b, 3))); };
+  const boxes = (a, b, lim) => { const names = new Set([...a.fields, ...b.fields].map(f => f.name)); let ok = 0; for (const n of names) { const x = a.fields.find(f => f.name === n), y = b.fields.find(f => f.name === n); if (x && y && x.box && y.box && near(a, x.box, b, y.box, lim)) ok++; } return names.size ? ok / names.size : 0; };
+  const par = T.map((_, i) => i), find = i => par[i] === i ? i : (par[i] = find(par[i])), why = new Map();
+  for (let i = 0; i < T.length; i++) for (let j = i + 1; j < T.length; j++) {
+    const a = T[i], b = T[j]; if (!sameSize(a, b)) continue;
+    const same = boxes(a, b, 1.5) === 1, lab = sameLabels(a, b), box = boxes(a, b, 5) >= 0.8;
+    if (!(same || lab || box)) continue;
+    par[find(j)] = find(i);
+    const k = same ? 'same boxes' : lab ? 'same labels' : 'similar boxes';
+    for (const [t, o] of [[a, b], [b, a]]) { const m = why.get(t.id) || new Map(); m.set(o.id, k); why.set(t.id, m); }
+  }
+  const by = new Map(); T.forEach((t, i) => { const r = find(i); if (!by.has(r)) by.set(r, []); by.get(r).push(t); });
+  const out = new Map(); let g = 0;
+  for (const list of by.values()) if (list.length > 1) {
+    const letter = String.fromCharCode(65 + g % 26), c = COLORS[(g + 1) % COLORS.length]; g++;
+    const tag = new Map(list.map((t, i) => [t.id, letter + (i + 1)]));
+    list.forEach(t => { const rel = {}; for (const [o, k] of why.get(t.id) || []) (rel[k] = rel[k] || []).push(tag.get(o)); out.set(t.id, { letter, tag: tag.get(t.id), c, n: list.length, why: Object.entries(rel).map(([k, v]) => k + ' as ' + v.join(', ')).join(' · ') }); });
+  }
+  return { map: out, groups: g };
+}
+V.templates = () => { const TG = tplGroups(), ord = S.templates.map((t, i) => [t, i]).sort((x, y) => { const a = TG.map.get(x[0].id), b = TG.map.get(y[0].id); return (a ? a.letter : '~') < (b ? b.letter : '~') ? -1 : (a ? a.letter : '~') > (b ? b.letter : '~') ? 1 : x[1] - y[1]; }).map(x => x[0]);
+  return `<div class="wrap"><div class="vh"><div><h1>Templates</h1><p>${S.templates.length} template${S.templates.length === 1 ? '' : 's'}. Each is a set of named boxes for one title block layout and sheet size.</p></div><div class="row"><label class="btn">Import file<input type="file" id="imp" accept=".json,.zip,application/json,application/zip" hidden></label><label class="btn">Import folder<input type="file" id="impD" webkitdirectory multiple hidden></label><button class="btn" id="expAll" ${S.templates.length ? '' : 'disabled'}>Export all</button><button class="btn pri" id="newT">New template from a page</button></div></div>
   <p class="sample" style="margin:-12px 0 18px">Export saves a folder per template: <b>template.json</b> (boxes, anchors, matching rules, field settings) and a <b>source</b> folder with the PDF it was drawn on. Import the folder, its .zip, a single .json or a configuration from the old tool. A template with the same name and sheet size is updated to a new version.</p>
-  <div class="tc">${S.templates.map(t => { const n = S.pages.filter(p => p.tplId === t.id).length; return `<div class="tcard">${miniSVG(t)}<div class="b"><h3>${esc(t.name)}</h3><span class="sample">v${t.ver} · ${ENG.isoSize(t.wMm, t.hMm)} ${t.wMm}×${t.hMm} mm · ${t.fields.length} fields · ${n} pages matched</span><span class="sample">${esc(t.fields.map(f => f.name).join(' · '))}</span><span class="sample src ${srcFile(t) ? 'ok' : ''}">${srcFile(t) ? 'Source PDF: ' + esc(t.source.file) + (t.source.pageNo > 1 ? ' · page ' + t.source.pageNo : '') : t.source ? 'Source PDF: ' + esc(t.source.file) + ' (not loaded, import its folder to include it)' : 'No source PDF: open it on a sheet and save to attach one'}</span><div class="row" style="margin-top:6px"><button class="btn sm" data-edit="${t.id}">Edit</button><button class="btn sm" data-dup="${t.id}">Duplicate</button><button class="btn sm" data-exp="${t.id}">Export</button><button class="btn sm" data-act="${t.id}">${t.active ? 'Disable' : 'Enable'}</button><button class="btn sm" data-tdel="${t.id}" style="color:var(--red)">Delete</button></div></div></div>`; }).join('')}<button class="tcard new" id="newT2"><span><b>+</b>New template from a page</span></button></div></div>`;
+  ${TG.groups ? `<p class="sample tgnote" style="margin:-6px 0 18px"><b>${TG.groups} group${TG.groups > 1 ? 's' : ''} of similar templates</b>, shown in one colour each: same sheet size and the same labels or boxes, so they compete for the same sheets. Keep the best one of each group (check <i>pages matched</i> and the source PDF) and delete or disable the others.</p>` : ''}
+  <div class="tc">${ord.map(t => { const n = S.pages.filter(p => p.tplId === t.id).length, G = TG.map.get(t.id); return `<div class="tcard${G ? ' tg' : ''}"${G ? ` style="--tg:${G.c}"` : ''}>${G ? `<span class="tgb" title="Group ${G.letter}: ${G.n} similar templates. ${esc(G.why)}">${G.tag} · ${esc(G.why)}</span>` : ''}${miniSVG(t)}<div class="b"><h3>${esc(t.name)}</h3><span class="sample">v${t.ver} · ${ENG.isoSize(t.wMm, t.hMm)} ${t.wMm}×${t.hMm} mm · ${t.fields.length} fields · ${n} pages matched</span><span class="sample">${esc(t.fields.map(f => f.name).join(' · '))}</span><span class="sample src ${srcFile(t) ? 'ok' : ''}">${srcFile(t) ? 'Source PDF: ' + esc(t.source.file) + (t.source.pageNo > 1 ? ' · page ' + t.source.pageNo : '') : t.source ? 'Source PDF: ' + esc(t.source.file) + ' (not loaded, import its folder to include it)' : 'No source PDF: open it on a sheet and save to attach one'}</span><div class="row" style="margin-top:6px"><button class="btn sm" data-edit="${t.id}">Edit</button><button class="btn sm" data-dup="${t.id}">Duplicate</button><button class="btn sm" data-exp="${t.id}">Export</button><button class="btn sm" data-act="${t.id}">${t.active ? 'Disable' : 'Enable'}</button><button class="btn sm" data-tdel="${t.id}" style="color:var(--red)">Delete</button></div></div></div>`; }).join('')}<button class="tcard new" id="newT2"><span><b>+</b>New template from a page</span></button></div></div>`; };
 let ST = 'fields';
 V.settings = () => `<div class="wrap"><div class="vh"><div><h1>Settings</h1><p>${esc(S.ws)} · standalone · files stored in a local folder</p></div></div>
   <div class="tabs">${[['fields', 'Fields'], ['projects', 'Projects'], ['synonyms', 'Search synonyms'], ['revs', 'Revision table'], ['ai', 'AI'], ['truth', 'Correct values']].map(([k, l]) => `<a href="#settings" data-tab="${k}" class="${ST === k ? 'on' : ''}">${l}</a>`).join('')}</div>
@@ -2386,7 +2480,7 @@ view.addEventListener('click', e => {
   if (d.fclr) { e.preventDefault(); WS.filter = 'all'; WS.tf = 'all'; WS.q = ''; const q = $('#wQ'); if (q) q.value = ''; paintChips(); rebuildList(); selectPage(WS.sel || (wsPages()[0] || {}).id || null); return; }
   if (d.tf) { WS.tf = d.tf; paintChips(); rebuildList(); const ps = wsPages(); selectPage(ps.some(p => p.id === WS.sel) ? WS.sel : (ps[0] ? ps[0].id : null)); return; }
   if (d.gtog != null) { if (WS.col[d.gtog]) delete WS.col[d.gtog]; else WS.col[d.gtog] = 1; rebuildList(); const it = document.querySelector(`[data-wi="${WS.sel}"]`); if (it) it.classList.add('on'); return; }
-  if (d.gacc) { const ids = d.gacc.split(',').map(Number); const want = new Set(ids); acceptAuto(S.pages.filter(p => want.has(p.id))); return; }
+  if (d.gacc) { const ids = d.gacc.split(',').map(Number); const want = new Set(ids), ps = S.pages.filter(p => want.has(p.id)); acceptPick(d.gk || 'auto', [[`${ps.length} page${ps.length === 1 ? '' : 's'} in this group`, ps]]); return; }
   if (d.guse) { const [tid, ids] = d.guse.split('|'), L2 = ids.split(',').map(Number); S.pages.filter(p => L2.includes(p.id)).forEach(p => { p.forceTpl = +tid; p.status = null; ENG.extract(p, CTX()); }); S.pages.forEach(p => ENG.checks(p, CTX())); render(); toast(`${L2.length} pages read with ${tplName(+tid)}`); return; }
   if (d.f) { e.preventDefault(); if (d.fb && curBatch() !== d.fb) { WS.batch = d.fb; WS.filter = d.f; WS.sel = null; render(); return; } WS.filter = d.f; paintChips(); rebuildList(); const ps = wsPages(); selectPage(ps.some(p => p.id === WS.sel) ? WS.sel : (ps[0] ? ps[0].id : null)); return; }
   if (d.rawp) { openRaw(pageById(+d.rawp)); return; }
@@ -2424,8 +2518,8 @@ view.addEventListener('click', e => {
   if (id === 'wCell') { const p = pageById(WS.sel); t.disabled = true; t.textContent = 'Reading lines…'; cellsFor(p).then(res => { const n = applyCells(p, res); if (WS.sel === p.id) { paintPreview(); paintData(); } updateItem(p); paintChips(); badges(); toast(n ? `${n} values read from the cells their labels sit in` : 'No labelled cells found. Check the field labels in Settings.'); }, e => { toast('Could not read the lines: ' + e.message); if (WS.sel === p.id) paintData(); }); }
   if (id === 'wDes') { const p = pageById(WS.sel); openDesigner(p.id, p.tplId || null); }
   if (id === 'wPrev') moveSel(-1); if (id === 'wNext') moveSel(1); if (id === 'wNR') nextReview();
-  if (id === 'wAccAll') acceptAuto(batchPages().filter(qOk));
-  if (id === 'wAccAll2') acceptAuto(S.pages.filter(p => p.batch === UP.bid));
+  if (id === 'wAccAll') { const b = curBatch(), sc = [[b === 'all' ? 'All batches' : 'Batch ' + b, batchPages().filter(qOk)]]; if (b !== 'all' && S.pages.some(p => p.batch !== b)) sc.push(['All batches', S.pages.filter(qOk)]); acceptPick('auto', sc); }
+  if (id === 'wAccAll2') acceptPick('auto', [['Batch ' + UP.bid, S.pages.filter(p => p.batch === UP.bid)]]);
   if (id === 'wDlB') { const b = curBatch(); dlPages(batchPages(), `ExtractIQ_${b === 'all' ? 'all_batches' : b}_${stamp()}.jsonl`); }
   if (id === 'cpx' || id === 'cpj') { const R = regRows(); const txt = id === 'cpx' ? [COLS.concat(['Revisions', 'Latest revision date', 'Revision history', 'Project', 'File', 'Page', 'Status']).join('\t'), ...R.map(p => COLS.map(c => val(p, c)).concat([p.revs ? p.revs.rows.length : 0, p.revs && p.revs.latest ? p.revs.latest.date : '', p.revs ? p.revs.value.join(' ; ') : '', p.projId ? pj(p.projId).num : '', p.file, p.pageNo, p.status]).join('\t'))].join('\n') : JSON.stringify(R.map(p => ({ file: p.file, page: p.pageNo, project: p.projId ? pj(p.projId).num : null, status: p.status, fields: Object.fromEntries(Object.entries(p.fields).map(([k, f]) => [k, f.v])), revisions: p.revs ? p.revs.rows.map(r => ({ rev: r.rev, description: r.desc, date: r.date, by: r.by, latest: r === p.revs.latest })) : [] })), null, 2); navigator.clipboard?.writeText(txt).then(() => toast(`${R.length} rows copied`), () => toast('The browser blocked copying')); }
   if (id === 'sgo') { SQ.q = $('#sq').value; SQ.terms = null; runSearch(); }

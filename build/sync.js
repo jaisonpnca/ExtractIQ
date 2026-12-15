@@ -137,7 +137,7 @@ API.flush = async () => {
         const r = byId.get(c.p.id);
         if (!r || r.error) { err = (r && r.error) || 'no answer for page ' + c.p.id; API.failed.set(c.p.id, c.sig); continue; }
         API.failed.delete(c.p.id); API.sent.set(c.p.id, c.sig);
-        if (c.full) API.full.add(c.p.id);
+        if (c.full) { API.full.add(c.p.id); c.p.raw = null; }   // saved: the raw PDF items are loaded back from the server when needed (memory)
         if (c.pl.cellLines) API.linesSent.add(c.p.id);
         if (API.apply(c.p, r)) changed.push(c.p);
       }
@@ -200,12 +200,20 @@ API.ensureRaw = async ps => {
     API.kick();
   };
   const _readFiles = readFiles;
+  /* one summary per drop. A file dropped again into the same batch (the workspace) is skipped by the server and keeps its pages
+     and edits; after Clear workspace it comes in a new batch and replaces the earlier copy (register sheets stay until accepted). */
   readFiles = async files => {
+    if (UP.running) return _readFiles(files);   // joins the files being read; the summary at the end covers every drop
     API.dup = []; API.rep = [];
     await _readFiles(files);
     API.mapTruth();
-    if (API.rep.length) { const n = API.rep.length; setTimeout(() => toast(`${n} file${n === 1 ? '' : 's'} replaced the copy already on the server: ${API.rep.slice(0, 3).join(', ')}${n > 3 ? '…' : ''}. Sheets already in the register stay there until you accept the new ones.`), 2200); }
-    if (API.dup.length) { const n = API.dup.length; setTimeout(() => toast(`${n} file${n === 1 ? ' was' : 's were'} already on the server and skipped: ${API.dup.slice(0, 3).join(', ')}${n > 3 ? '…' : ''}`), 2800); }
+    const d = API.dup.length, r = API.rep.length, ex = [];
+    if (d) ex.push(`${d} already in this batch, skipped`);
+    if (r) ex.push(`${r} replaced an earlier copy`);
+    if (ex.length) {
+      UP.extra = ex.join(' · '); schedWs();
+      toast(`${UP.note} · ${UP.extra}${d ? ': ' + API.dup.slice(0, 2).join(', ') + (d > 2 ? '…' : '') : ''}${r ? '. Sheets already in the register stay there until you accept the new ones.' : ''}`);
+    }
     API.kick();
   };
   const _openRaw = openRaw;
@@ -762,10 +770,11 @@ API.clearWorkspace = async () => {
   const b = curBatch(), all = b === 'all';
   const ps = all ? S.pages.slice() : S.pages.filter(p => p.batch === b);
   if (!ps.length) { toast('Nothing to clear'); return; }
-  const ver = ps.filter(p => p.status === 'Verified' && p.docId).length, n = ps.length, pl = k => `${k} page${k === 1 ? '' : 's'}`;
-  if (!confirm(`Clear ${all ? 'ALL batches' : 'batch ' + b} from the workspace?\n\n${pl(n)} will be cleared.` +
-    (API.on && ver ? `\n${pl(ver)} already saved to the register stay in the register with all their data.` : '') +
-    '\nTemplates, drawing rules and settings are kept.')) return;
+  const ver = ps.filter(p => p.status === 'Verified' && p.docId).length, n = ps.length, pl = k => `${k} page${k === 1 ? '' : 's'}`, open = n - ver;
+  if (!confirm(`Clear ${all ? 'ALL batches' : 'batch ' + b} from the workspace?\n\n` +
+    (API.on && ver ? `${pl(ver)} accepted: kept in the register with all their data.\n` : '') +
+    (open ? `${pl(open)} NOT accepted: will be deleted. Use Accept… first to keep them.\n` : '') +
+    '\nTemplates, drawing rules and settings are kept. The next drop starts a new batch.')) return;
   if (API.on) {                                   // anything verified but not yet saved must reach the server first
     for (let k = 0; k < 20 && API.pending(); k++) { await API.flush(); await new Promise(r => setTimeout(r, 150)); }
     if (API.pending()) { toast('Pages are still being saved. Try again in a moment.'); return; }
@@ -825,22 +834,44 @@ API.runRescan = async (ps, full, what) => {
   API.rescanning = true;
   const pl = k => `${k} page${k === 1 ? '' : 's'}`;
   let n = 0, skip = 0, reopened = 0;
+  const autoBefore = ps.filter(p => p.status === 'Auto').length;
+  // progress card at the top of the workspace (same place as the upload card)
+  const R = API.rs = { what, total: ps.length, done: 0, t0: performance.now(), running: true, moved: 0, toTpl: 0, note: '' };
+  schedWs();
   try {
     for (let i = 0; i < ps.length; i++) {
       const p = ps[i];
-      if (p.quality !== 'None' && !(p.words && p.words.length)) { skip++; continue; }   // no stored words: reading again would empty it
+      if (p.quality !== 'None' && !(p.words && p.words.length)) { skip++; R.done++; continue; }   // no stored words: reading again would empty it
       if (p.status === 'Verified') reopened++;
+      const was = p.tplId || null;
+      // a hand-picked template is cleared, so ENG.extract scores every active template again (templates made since the upload included)
       p.status = null; p.forceTpl = null; p.revsManual = false; p.revs = null; p.cellRead = 0;
-      ENG.extract(p, CTX()); n++;
-      if (i % 25 === 24) { toast(`Rescanning… ${i + 1} of ${ps.length}`); await new Promise(r => setTimeout(r)); }
+      ENG.extract(p, CTX()); n++; R.done++;
+      if ((p.tplId || null) !== was) { R.moved++; if (!was && p.tplId) R.toTpl++; }
+      if (i % 10 === 9) { schedWs(); await new Promise(r => setTimeout(r)); }
     }
     S.pages.forEach(p => ENG.checks(p, CTX()));   // duplicates and the like depend on the other pages
     if (reopened) { RG.rows = null; RG.gaps = null; }
-    S.log.unshift([`Rescanned ${what}: ${pl(n)}${full ? ' (complete)' : ', accepted pages kept'}`, 'You', now()]);
+    const autoAfter = ps.filter(p => p.status === 'Auto').length, nr = ps.filter(p => p.status === 'NeedsReview').length;
+    R.note = `${pl(n)} read again · template changed on ${R.moved}${R.toTpl ? ` (${R.toTpl} now matched)` : ''} · Auto ${autoBefore} → ${autoAfter} · ${nr} need review`
+      + (reopened ? ` · ${reopened} reopened, out of the register until accepted again` : '') + (skip ? ` · ${pl(skip)} skipped: no stored words` : '');
+    S.log.unshift([`Rescanned ${what}: ${pl(n)}${full ? ' (complete)' : ', accepted pages kept'}, template changed on ${R.moved}`, 'You', now()]);
+    R.running = false; R.sec = Math.round((performance.now() - R.t0) / 1000);
     render(); badges(); API.kick();
-    toast(`Rescanned ${pl(n)}` + (reopened ? ` · ${reopened} reopened and out of the register until accepted again` : '') + (skip ? ` · ${pl(skip)} skipped: no stored words` : ''));
-  } finally { API.rescanning = false; }
+    toast(`Rescanned ${pl(n)} · template changed on ${R.moved}`);
+  } finally { API.rescanning = false; R.running = false; }
 };
+/* the top card shows the rescan while it runs, and its result until the next upload */
+{
+  const _paintUpst = paintUpst;
+  paintUpst = () => {
+    const R = API.rs, el = $('#upst');
+    if (!R || !el || (!R.running && UP.t0 > R.t0)) return _paintUpst();
+    const sec = Math.round((performance.now() - R.t0) / 1000), fmt = s => s >= 60 ? Math.floor(s / 60) + ' min ' + (s % 60) + ' s' : s + ' s';
+    const left = R.running && R.done ? Math.round((R.total - R.done) * sec / R.done) : 0;
+    el.innerHTML = `<div class="upst"><div class="row" style="justify-content:space-between;gap:6px 14px"><b>Rescan ${esc(R.what)} · ${R.running ? `${R.done} of ${R.total} pages` : `done in ${fmt(R.sec)}`}</b><span class="sample">${R.running ? `template changed on ${R.moved} so far${left ? ' · about ' + fmt(left) + ' left' : ''}` : esc(R.note)}</span></div><div class="bar"><i style="width:${R.total ? R.done / R.total * 100 : 100}%"></i></div></div>`;
+  };
+}
 
 /* the middle (preview) panel of the workspace can be collapsed, so the list and the data panel get its room */
 API.midOff = () => { try { return localStorage.getItem('xiq.midOff') === '1'; } catch (e) { return false; } };
