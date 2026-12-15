@@ -121,7 +121,7 @@ rep('<h1>Workspace</h1><p>Upload, match and review in one place</p>', '<h1>Extra
 
 // start: load from the local server first, then draw the app
 rep('window.XIQ = { S, UP, WS, val, pageRecord, cells: id => cellsFor(pageById(id)) }; /* handle for the browser console */\nrender();',
-  sync + '\nwindow.XIQ = { S, UP, WS, API, val, pageRecord, cells: id => cellsFor(pageById(id)) }; /* handle for the browser console */\n' +
+  sync + '\nwindow.XIQ = { S, UP, WS, API, val, pageRecord, db: () => ({ buildDB, dbEstimate }), cells: id => cellsFor(pageById(id)) }; /* handle for the browser console */\n' +
   'API.boot().finally(() => { render(); });');
 
 fs.writeFileSync(OUT, s, 'utf8');

@@ -221,7 +221,40 @@ API.ensureRaw = async ps => {
   const _dlPages = dlPages;
   dlPages = async (ps, name) => { await API.ensureRaw(ps); _dlPages(ps, name); };
   const _exportDB = exportDB;
-  exportDB = async (RR, extra) => { await API.ensureRaw(RR || S.pages); _exportDB(RR, extra); };
+  exportDB = async (RR, extra) => { await API.ensureRaw((RR || S.pages).filter(p => !p._light)); _exportDB(RR, extra); };
+  /* register pages listed without their words (p._light = word count) are counted from the server's word count */
+  const _dbEstimate = dbEstimate;
+  dbEstimate = R => {
+    const L = R.filter(p => p._light); if (!L.length) return _dbEstimate(R);
+    const e = _dbEstimate(R.filter(p => !p._light)), w = L.reduce((a, p) => a + p._light, 0);
+    return { words: e.words + w, text_lines: e.text_lines + Math.round(w * 0.35), text_items: e.text_items + Math.round(w * 0.8), vector_lines: e.vector_lines + L.reduce((a, p) => a + (p.cellLines ? p.cellLines.h.length + p.cellLines.v.length : 0), 0), approx: true };
+  };
+  /* the same tables, built 25 pages at a time: each group's words and raw PDF data are loaded, written into the tables and let go */
+  const _buildDB = buildDB;
+  buildDB = async (R, inc) => {
+    if (!R.some(p => p._light)) return _buildDB(R, inc);
+    const T = {}, prog = window.XPROG, seen = new Set(), N = 25;
+    try {
+      for (let i = 0; i < R.length; i += N) {
+        const C = R.slice(i, i + N), L = C.filter(p => p._light);
+        if (L.length) {
+          const list = await API.req('GET', '/pages?keys=' + L.map(p => p.id).join(','));
+          for (const x of list) { const p = L.find(q => q.id === x.id); if (p) { p.words = Array.isArray(x.words) ? x.words : []; finishPage(p); } }
+        }
+        await API.ensureRaw(C);
+        window.XPROG = (n, t) => prog && prog(i + n, R.length);
+        const t = await _buildDB(C, inc);
+        for (const k in t) {
+          if (k === 'templates' || k === 'template_boxes') { T[k] = t[k]; continue; }
+          const dst = T[k] || (T[k] = []);
+          for (const row of t[k]) { if (k === 'documents') { if (seen.has(row[0])) continue; seen.add(row[0]); } dst.push(row); }
+        }
+        for (const p of L) { p.words = []; p.raw = null; p.fullText = ''; p.normText = ''; }
+        if (prog) prog(Math.min(i + N, R.length), R.length);
+      }
+    } finally { window.XPROG = prog; }
+    return T;
+  };
   window.XPROG = (n, t) => { const e = document.getElementById('dbxs'); if (e) e.textContent = `Building tables… ${n} of ${t} pages`; };
   const _openPdfTab = openPdfTab;
   openPdfTab = p => {
@@ -533,13 +566,12 @@ API.exportRegAll = async () => {
   if (!API.on) { toast('Not connected to the local server'); return; }
   const pr = API.xprog('Exporting all register data');
   try {
-    await pr.set('Loading the register pages and their text positions from the server…', .1);
-    const list = await API.req('GET', '/pages?register=true');
+    await pr.set('Loading the list of register pages from the server…', .1);
+    /* without their words: those are loaded 25 pages at a time while the workbook is built (604 sheets were 150 MB at once) */
+    const list = await API.req('GET', '/pages?register=true&words=false');
     if (!list.length) { pr.close(); toast('Nothing saved in the register yet'); return; }
     const R = [];
-    for (const x of list) { const pg = pageById(x.id) || API.hydrate(x); if (pg) R.push(pg); }
-    await pr.set(`Loading the PDF details of ${R.length} pages…`, .4);
-    await API.ensureRaw(R);
+    for (const x of list) { let pg = pageById(x.id); if (!pg) { pg = API.hydrate(x); if (pg && x.wordCount) pg._light = x.wordCount; } if (pg) R.push(pg); }
     const rows = regDbRows(), T = API.regTable(rows.length ? rows : (RG.rows || []));
     pr.close();
     exportDB(R, [API.aboutSheet('All register data', R.length + ' pages'), { name: 'register', head: T.head, rows: T.rows, widths: T.widths }]);

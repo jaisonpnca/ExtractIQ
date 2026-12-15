@@ -282,7 +282,7 @@ PUT	/api/batches/{key}	Save a batch
 POST	/api/documents	Upload a PDF
 GET	/api/documents/{id}/pdf	Get a stored PDF
 PUT	/api/pages	Save pages
-GET	/api/pages	Load pages (?register=true returns every registered page)
+GET	/api/pages	Load pages (?register=true every registered page; ?keys=1,2 those pages; &words=false without words, for the All data export which loads words 25 pages at a time)
 GET	/api/pages/intel	Server checks and drawing info
 GET	/api/pages/{key}/raw	Raw PDF items
 GET	/api/register	Register
