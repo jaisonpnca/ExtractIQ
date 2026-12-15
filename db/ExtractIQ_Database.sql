@@ -537,7 +537,7 @@ VALUES (1, 3, N'{"note":"seeded from ExtractIQ v3 built-in template"}');
 
 /* Drawing number formats (most specific first) */
 INSERT xiq.NumberFormats (Name, Pattern, Example, Priority) VALUES
- (N'PNCA 6 parts',  N'^(?<project>\d{4,6})-(?<discipline>[A-Z]{2,3})-(?<zone>[A-Z0-9]{2,4})-(?<series>[A-Z0-9]{2})-(?<sheet>\d{3,4})-(?<suffix>\d{2}[A-Z]?)$', N'24026-AR-T01-02-120-00, 24026-LA-APT-00-100-07B', 20),
+ (N'PNCA 6 parts',  N'^(?<project>\d{4,6})-(?<discipline>[A-Z]{2,3})-(?<zone>[A-Z0-9]{2,4})-(?<series>[A-Z0-9]{2,4})-(?<sheet>\d{3,4}[A-Z]?)-(?<suffix>\d{2,3}[A-Z]?)$', N'24026-AR-T01-02-120-00, 24026-LA-APT-00-100-07B, 22017-EE-APT-03AB-118A-01', 20),
  (N'PNCA 5 parts',  N'^(?<project>\d{4,6})-(?<discipline>[A-Z]{2,3})-(?<zone>[A-Z0-9]{2,4})-(?<series>[A-Z0-9]{2})-(?<sheet>\d{3,4})$',                    N'22017-AR-APT-02-100',    10),
  (N'ISO 19650 style', N'^(?<project>[A-Z0-9]{2,6})-(?<originator>[A-Z0-9]{2,6})-(?<zone>[A-Z0-9]{1,4})-(?<level>[A-Z0-9]{2,3})-(?<type>[A-Z]{2})-(?<discipline>[A-Z]{1,2})-(?<sheet>\d{4,6})$', N'PRJ-PNC-T1-L02-DR-A-0001', 5);
 
@@ -556,8 +556,8 @@ INSERT xiq.Disciplines (Code, Name, TitleKeywords) VALUES
  (N'FA', N'Fire Alarm',            N'FIRE ALARM|DETECTION'),
  (N'LS', N'Landscape',             N'LANDSCAPE|HARDSCAPE|SOFTSCAPE|PLANTING|IRRIGATION'),
  (N'CV', N'Civil and Infrastructure', N'ROAD|INFRASTRUCTURE|CIVIL|GRADING|EXTERNAL WORKS'),
- (N'FC', N'Facade',                N'FACADE|CURTAIN WALL|CLADDING|GLAZING'),
- (N'VT', N'Vertical Transport',    N'LIFT|ELEVATOR|ESCALATOR'),
+ (N'FC', N'Facade',                N'FACADE|CURTAIN WALL|CLADDING|GLAZING|SLIDE DOOR|SLIDING DOOR'),
+ (N'VT', N'Vertical Transport',    N'ELEVATOR|ESCALATOR|TRAVELATOR|LIFT SHAFT|LIFT PIT|LIFT MACHINE|LIFT CAR'),
  (N'GN', N'General',               N'COVER|DRAWING LIST|GENERAL NOTES|LEGEND');
 
 INSERT xiq.SheetTypes (Code, Name, TitleKeywords, Priority) VALUES
@@ -583,7 +583,7 @@ INSERT xiq.Stages (Code, Name, Keywords, StageRank, IsForConstruction) VALUES
  (N'CONCEPT',   N'Concept design',       N'CONCEPT|CD', 1, 0),
  (N'SCHEMATIC', N'Schematic design',     N'SCHEMATIC|SD', 2, 0),
  (N'DD',        N'Design development',   N'DESIGN DEVELOPMENT|DD|DETAILED DESIGN', 3, 0),
- (N'AUTH',      N'Authority submission', N'AUTHORITY|SUBMISSION|PERMIT|NOC', 4, 0),
+ (N'AUTH',      N'Authority submission', N'AUTHORITY|SUBMISSION|PERMIT|NOC|DM|DUBAI MUNICIPALITY|MUNICIPALITY', 4, 0),
  (N'TENDER',    N'Tender',               N'TENDER|IFT|FOR TENDER', 5, 0),
  (N'IFC',       N'Issued for construction', N'IFC|FOR CONSTRUCTION|ISSUED FOR CONSTRUCTION|CONSTRUCTION', 6, 1),
  (N'ASBUILT',   N'As built',             N'AS BUILT|AS-BUILT|RECORD', 7, 1);
