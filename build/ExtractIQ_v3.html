@@ -950,6 +950,67 @@ function applyRevs(page, src) {
 let SYN = { key: '', set: null };
 function synSet(fieldDefs) { const key = fieldDefs.map(f => f.name + '=' + (f.syn || '')).join('|'); if (SYN.key !== key) SYN = { key, set: new Set(fieldDefs.flatMap(f => (f.syn || f.name).split('|').flatMap(s => s.toUpperCase().split(/\s+/)))) }; return SYN.set; }
 /* full extraction of one page */
+/* ===== each box follows its own label =====
+   A field box is linked to the label printed with it: f.lab, its text and place on the template's sheet, learned when the template is
+   saved; for older templates, the nearest template label above, to the left of or inside the box. On a sheet the box moves with that
+   label when the label is printed within LOCAL_MM of where the template's shift puts it; otherwise it keeps the template's shift. */
+const LOCAL_MM = 5, LINK_MM = 12;
+/* gap in mm from a label to a box when the label is inside, above or to the left of the box; null when it is elsewhere */
+function labelGap(lb, fb, W, H) {
+  const ox = Math.min(lb[2], fb[2]) - Math.max(lb[0], fb[0]), oy = Math.min(lb[3], fb[3]) - Math.max(lb[1], fb[1]);
+  if (ox >= (lb[2] - lb[0]) * 0.5 && oy >= (lb[3] - lb[1]) * 0.5) return 0;
+  if (ox > 0 && lb[1] < fb[1]) return Math.max(0, fb[1] - lb[3]) * H;
+  if (oy > 0 && lb[0] < fb[0]) return Math.max(0, fb[0] - lb[2]) * W;
+  return null;
+}
+function fieldLink(t, f) {
+  if (f.lab && f.lab.t && f.lab.b) return f.lab;
+  if (!f.box || !t.anchors) return null;
+  let best = null;
+  for (const a of t.anchors) { const g = labelGap(a.b, f.box, t.wMm, t.hMm); if (g != null && g <= LINK_MM && (!best || g < best.g)) best = { g, t: a.t, b: a.b }; }
+  return best;
+}
+/* the whole label (all its words in a row) starting at word w; its span, or null */
+function wholeLabel(page, w, toks, ix) {
+  let span = [w.x0, w.y0, w.x1, w.y1], last = w;
+  if (Math.abs(w.a || 0) > 45) return span;
+  for (const tk of toks.slice(1)) {
+    const n = (ix.m.get(tk) || []).filter(o => o !== last && o.x0 >= last.x0 && o.x0 - last.x1 < 0.02 && Math.abs(o.y0 - last.y0) < (last.y1 - last.y0) * 0.6).sort((a, b) => a.x0 - b.x0)[0];
+    if (!n) return null; span = [Math.min(span[0], n.x0), Math.min(span[1], n.y0), Math.max(span[2], n.x1), Math.max(span[3], n.y1)]; last = n;
+  }
+  return span;
+}
+/* where this sheet prints the box's label, near the place the template's shift puts it: the label's own shift (page fractions) */
+function findLocal(page, lab, t, dx, dy) {
+  const toks = String(lab.t).toUpperCase().split(/\s+/).filter(Boolean).map(x => x.replace(/[:.]$/, '')); if (!toks.length) return null;
+  const e = mapPt(lab.b[0], lab.b[1], t, page), ix = tokIndex(page.words), aw = (lab.b[2] - lab.b[0]) * t.wMm, ah = (lab.b[3] - lab.b[1]) * t.hMm;
+  let best = null;
+  for (const w of ix.m.get(toks[0]) || []) {
+    const d = Math.hypot((w.x0 - e[0] - dx) * page.wMm, (w.y0 - e[1] - dy) * page.hMm); if (d > LOCAL_MM || (best && d >= best.d)) continue;
+    const sp = wholeLabel(page, w, toks, ix); if (!sp) continue;
+    if (Math.abs(w.a || 0) <= 45 && sizeBad(aw, ah, (sp[2] - sp[0]) * page.wMm, (sp[3] - sp[1]) * page.hMm)) continue;
+    best = { d, ldx: w.x0 - e[0], ldy: w.y0 - e[1] };
+  }
+  return best;
+}
+/* learn each box's own label from a page whose size is the template's (the designer's sample page, or the template's source page) */
+function learnFieldLabels(t, page, fieldDefs) {
+  if (!page || page.quality === 'None' || !page.words || !page.words.length) return 0;
+  const c = t.corner || 'br', toT = (x, y) => [c[1] === 'r' ? 1 - (1 - x) * page.wMm / t.wMm : x * page.wMm / t.wMm, c[0] === 'b' ? 1 - (1 - y) * page.hMm / t.hMm : y * page.hMm / t.hMm];
+  let n = 0;
+  for (const f of t.fields) {
+    if (!f.box || f.mode === 'Table') { delete f.lab; continue; }
+    const def = fieldDefs.find(d => d.name === f.name) || {}, syns = [...new Set([f.name, ...String(f.syn || def.syn || '').split('|')].map(x => x.trim()).filter(Boolean))];
+    let best = null;
+    for (const sy of syns) for (const hb of labelHits(page.words, sy)) {
+      const a = toT(hb[0], hb[1]), z = toT(hb[2], hb[3]), lb = [a[0], a[1], z[0], z[1]], g = labelGap(lb, f.box, t.wMm, t.hMm);
+      if (g == null || g > LINK_MM) continue;
+      if (!best || g < best.g - 0.2 || (Math.abs(g - best.g) <= 0.2 && sy.length > best.t.length)) best = { g, t: sy, b: lb.map(v => +v.toFixed(4)) };
+    }
+    if (best) { f.lab = { t: best.t, b: best.b }; n++; } else delete f.lab;
+  }
+  return n;
+}
 /* a value that is only a label ("Drawing Number", "DWG NO", "Title:") was read from the label, not the value */
 let LABS = { key: '', set: null };
 function isLabelOnly(v, fieldDefs) {
@@ -974,8 +1035,16 @@ function extract(page, ctx) {
     if (fd.mode === 'Table') { fields[fd.name] = { v: [], src: 'None', conf: 0, box: fd.box || null, patOk: null, req: !!fd.req, mode: 'List' }; continue; }
     let pat = null; try { pat = fd.pattern ? new RegExp(fd.pattern) : null; } catch (e) { }   // a bad pattern is ignored, not fatal
     let r = null, src = null;
+    let follow;   // undefined: the box has no label of its own · false: its label was not found nearby · [x, y]: mm it moved with its label beyond the template's shift
     if (page.tplId && fd.box) {
-      const b = mapBox(fd.box, m.t, page, m.dx || 0, m.dy || 0);
+      let dx = m.dx || 0, dy = m.dy || 0;
+      const L = fieldLink(m.t, fd);
+      if (L) { const hit = findLocal(page, L, m.t, dx, dy); if (hit) { follow = [+((hit.ldx - dx) * page.wMm).toFixed(1), +((hit.ldy - dy) * page.hMm).toFixed(1)]; dx = hit.ldx; dy = hit.ldy; } else follow = false; }
+      /* the label side (left and top edges) follows the label; the far edges keep the template's shift, as they belong to the next cells.
+         So a stretched title block widens the box instead of pushing it into its neighbour. */
+      const bg = mapBox(fd.box, m.t, page, m.dx || 0, m.dy || 0), bl = mapBox(fd.box, m.t, page, dx, dy);
+      let b = [bl[0], bl[1], bg[2], bg[3]];
+      if (b[2] - b[0] < (bg[2] - bg[0]) * 0.5 || b[3] - b[1] < (bg[3] - bg[1]) * 0.5) b = bl;   // moved too far for that: the whole box goes with its label
       const bt = boxText(page.words, b, fd.mode); if (fd.strip) bt.v = stripLabel(bt.v, fd.syn || fd.name); r = { v: bt.v, box: b }; src = m.score >= 0.8 ? 'Box' : 'BoxS';
       if (isLabelOnly(r.v, fieldDefs)) r = null;   // only the label is inside the box: look for the value by its label instead
     }
@@ -990,14 +1059,14 @@ function extract(page, ctx) {
     else if (sv && src === 'Pairing') { const rr = rulesFind(page, fd.name); if (rr) agree = sameText(rr.v, sv); }
     const patOk = pat && sv ? pat.test(sv) : null;
     /* 1. every label of the template printed in place: the box is where the template says, so its value counts as confirmed */
-    let bonus = src === 'Box' && m.found && m.found === m.total && m.score >= 0.999 ? 0.1 : 0;
+    let bonus = src === 'Box' && m.found && m.found === m.total && m.score >= 0.999 && follow !== false ? 0.1 : 0;
     /* 2. the file name as a second opinion (one-sheet PDFs only): it starts with the drawing number, or holds most of the title's words */
     if (sv && page.file && (page.pages || 1) === 1) {   // a contradiction counts even when the box and the labels agree: the sheet may print the wrong number
       const fb = page.file.replace(/\.pdf$/i, '');
       if (fd.name === 'Drawing Number') { if (normNS(fb).startsWith(normNS(sv))) bonus += agree === true ? 0 : 0.1; else if (DWG_RE.test(fb.replace(/\s+/g, ''))) bonus -= 0.15; }
       else if (fd.name === 'Title') { const tk = x => new Set(norm(x).split(' ').filter(w => w.length > 1 && !/^\d+$/.test(w))), a = tk(sv), b = tk(fb); if (agree !== true && a.size >= 2 && [...a].filter(w => b.has(w)).length / a.size >= 0.6) bonus += 0.1; }
     }
-    fields[fd.name] = { v, src: src || 'None', conf: sv ? confidence(src, patOk, agree, bonus) : 0, box: r ? r.box : fd.box || null, patOk, req: !!fd.req, mode: fd.mode || 'Join' };
+    fields[fd.name] = { follow, lab: follow !== undefined && page.tplId ? (fieldLink(m.t, fd) || {}).t : undefined, v, src: src || 'None', conf: sv ? confidence(src, patOk, agree, bonus) : 0, box: r ? r.box : fd.box || null, patOk, req: !!fd.req, mode: fd.mode || 'Join' };
   }
   page.fields = fields;
   const tf = page.tplId ? m.t.fields.find(f => f.mode === 'Table' && f.box) : null;
@@ -1078,7 +1147,7 @@ function search(pages, terms, projId) {
   }
   return res.sort((a, b) => b.score - a.score);
 }
-return { USE_MIN, fromCorner, cleanLine, isLabelOnly, mapBox, mapPt, cellAround, readByCells, confidence, findRevTable, revFinish, applyRevs, revRank, parseDate, REV_DEF, norm, isoSize, itemsToWords, inBox, lines, combine, boxText, stripLabel, scoreTemplate, bestTemplate, pairField, rulesFind, extract, checks, autodraft, expand, search, median, clamp };
+return { LOCAL_MM, learnFieldLabels, fieldLink, USE_MIN, fromCorner, cleanLine, isLabelOnly, mapBox, mapPt, cellAround, readByCells, confidence, findRevTable, revFinish, applyRevs, revRank, parseDate, REV_DEF, norm, isoSize, itemsToWords, inBox, lines, combine, boxText, stripLabel, scoreTemplate, bestTemplate, pairField, rulesFind, extract, checks, autodraft, expand, search, median, clamp };
 })();
 
 
@@ -1796,6 +1865,12 @@ function acceptMany(a) {
 }
 /* the labels of the template used (or the best one) on this sheet: where and how big the template expects each one,
    what this sheet prints, and whether it counts. A template is used only when its labels are found in place and at their size. */
+/* each box: the label it follows and how far it moved with it beyond the template's shift */
+function boxRows(p) {
+  const F = Object.entries(p.fields || {}).filter(([, f]) => f.follow !== undefined); if (!F.length) return '';
+  const f1 = v => (+v).toFixed(1);
+  return `<table class="lbt" style="margin-top:10px"><thead><tr><th>Box</th><th>Follows label</th><th>Moved with its label (mm)</th></tr></thead><tbody>${F.map(([k, f]) => `<tr class="${f.follow ? 'ok' : 'no'}"><td><b>${esc(k)}</b></td><td>${esc(f.lab || '')}</td><td>${f.follow ? (Math.hypot(f.follow[0], f.follow[1]) < 0.15 ? '✓ in place' : `✓ ${f1(f.follow[0])}, ${f1(f.follow[1])}`) : '✗ label not found within ' + ENG.LOCAL_MM + ' mm: kept the template place'}</td></tr>`).join('')}</tbody></table>`;
+}
 function labelTable(p) {
   if (p.quality === 'None') return '';
   const t = S.templates.find(x => x.id === (p.forceTpl || p.tplId)) || ENG.bestTemplate(p, S.templates).t; if (!t || !t.anchors || !t.anchors.length) return '';
@@ -1803,6 +1878,7 @@ function labelTable(p) {
   const cn = (t.corner || 'br').toUpperCase();
   return `<details class="lbd"${r.score < 0.8 ? ' open' : ''}><summary><b>${ok} of ${D.length} labels match</b> · #${t.id} ${esc(t.name)}${r.shiftMm ? ` · moved ${f1(r.shiftMm[0])}, ${f1(r.shiftMm[1])} mm` : ''}</summary>
     <table class="lbt"><thead><tr><th>Label</th><th title="Position of the label's top-left corner, in mm from the template's ${cn} corner, and the label's width × height">Template: at · size (mm)</th><th>This sheet: size · offset (mm)</th><th></th></tr></thead><tbody>${D.map(d => `<tr class="${d.ok ? 'ok' : 'no'}"><td><b>${esc(d.t)}</b></td><td class="mono">${f1(d.at[0])}, ${f1(d.at[1])} · ${f1(d.w)} × ${f1(d.h)}</td><td class="mono">${d.fw != null ? `${f1(d.fw)} × ${f1(d.fh)}${d.off ? ` · ${f1(d.off[0])}, ${f1(d.off[1])}` : ''}` : '–'}</td><td>${d.ok ? '✓' : '✗ ' + esc(d.why)}</td></tr>`).join('')}</tbody></table>
+    ${boxRows(p)}
     <p class="sample" style="margin:6px 0 0">A label counts when all its words are printed together, within 3 mm of where the other labels put it, at about the template's text height and width, and inside its cell. Score = 0.3 + 0.7 × labels found ÷ labels.</p></details>`;
 }
 function paintUpst() {
@@ -2078,6 +2154,10 @@ function repairTemplates() {
     if (!t.active || !t.source || !t.anchors || !t.anchors.length) continue;
     const p = S.pages.find(x => x.file === t.source.file && (x.pageNo || 1) === (t.source.pageNo || 1) && x.words && x.words.length && x.quality !== 'None');
     if (!p) continue;
+    if (!sizeDiffers(t, p) && t.fields.some(f => f.box && f.mode !== 'Table' && !f.lab)) {   // saved before boxes had labels of their own
+      const n = ENG.learnFieldLabels(t, p, S.fieldDefs);
+      if (n) { out.push({ t, labs: n, before: 1, after: 1, r: { moved: [], lost: [] } }); S.log.unshift([`Template #${t.id} ${t.name}: ${n} boxes linked to their labels from ${p.file}`, 'ExtractIQ', now()]); }
+    }
     const before = ENG.scoreTemplate(p, t).score || 0; if (before >= 0.8) continue;
     const c = JSON.parse(JSON.stringify(t)), r = relearnAnchors(c, p); if (!r || !c.anchors.length) continue;
     const after = ENG.scoreTemplate(p, c).score || 0; if (after < 0.8 || after <= before) continue;
@@ -2093,7 +2173,7 @@ const sizeDiffers = (t, p) => !!p && (Math.abs(p.wMm - t.wMm) > (t.tol || 5) || 
 function resizeTpl(t, W, H) {
   const c = t.corner || 'br', w0 = t.wMm, h0 = t.hMm, fx = x => c[1] === 'r' ? 1 - (1 - x) * w0 / W : x * w0 / W, fy = y => c[0] === 'b' ? 1 - (1 - y) * h0 / H : y * h0 / H;
   const bx = b => b && [fx(b[0]), fy(b[1]), fx(b[2]), fy(b[3])].map(v => +v.toFixed(4));
-  t.fields.forEach(f => { if (f.box) f.box = bx(f.box); });
+  t.fields.forEach(f => { if (f.box) f.box = bx(f.box); if (f.lab && f.lab.b) f.lab.b = bx(f.lab.b); });
   (t.anchors || []).forEach(a => { a.b = bx(a.b); if (a.cell) a.cell = bx(a.cell); });
   if (t.kb) t.kb = bx(t.kb);
   t.wMm = W; t.hMm = H; return t;
@@ -2229,6 +2309,7 @@ function bindDesigner() {
        moved to where it is printed on this page (its cell moves with it), and dropped when this page does not print it.
        So a template copied from another layout with Save as new no longer keeps the other layout's labels. */
     const relearn = relearnAnchors(t, p);
+    const boxLabs = ENG.learnFieldLabels(t, p, S.fieldDefs);   // each box's own label, so the box can follow it on other sheets
     if (!t.anchors.length || (asNew && !t.anchors.some(a => a.cell))) { const labs = ENG.inBox(p.words, reg).filter(w => syn.has(w.t.toUpperCase().replace(/[:.]$/, ''))); const seen = new Set(); const an = labs.filter(w => !seen.has(w.t) && seen.add(w.t)).slice(0, 6).map(w => ({ t: w.t, b: [w.x0, w.y0, w.x1, w.y1].map(v => +v.toFixed(4)) })); if (an.length) t.anchors = an; }
     const before = new Set(S.pages.filter(x => x.tplId).map(x => x.id));
     if (D.conv && t.id && !asNew) resizeTpl(t, D.conv.wMm, D.conv.hMm);   // back to the template's own sheet size

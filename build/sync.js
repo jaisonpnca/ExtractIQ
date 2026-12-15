@@ -854,7 +854,7 @@ API.runRescan = async (ps, full, what) => {
     if (reopened) { RG.rows = null; RG.gaps = null; }
     const autoAfter = ps.filter(p => p.status === 'Auto').length, nr = ps.filter(p => p.status === 'NeedsReview').length;
     R.note = `${pl(n)} read again · template changed on ${R.moved}${R.toTpl ? ` (${R.toTpl} now matched)` : ''} · Auto ${autoBefore} → ${autoAfter} · ${nr} need review`
-      + (fixed.length ? ` · labels learned again for ${fixed.length} template${fixed.length > 1 ? 's' : ''} (${fixed.map(x => x.before.toFixed(2) + ' → ' + x.after.toFixed(2)).join(', ')})` : '') + (reopened ? ` · ${reopened} reopened, out of the register until accepted again` : '') + (skip ? ` · ${pl(skip)} skipped: no stored words` : '');
+      + (() => { const rl = fixed.filter(x => !x.labs), lk = fixed.filter(x => x.labs); return (rl.length ? ` · labels learned again for ${rl.length} template${rl.length > 1 ? 's' : ''} (${rl.map(x => x.before.toFixed(2) + ' → ' + x.after.toFixed(2)).join(', ')})` : '') + (lk.length ? ` · boxes linked to their own labels in ${lk.length} template${lk.length > 1 ? 's' : ''}` : ''); })() + (reopened ? ` · ${reopened} reopened, out of the register until accepted again` : '') + (skip ? ` · ${pl(skip)} skipped: no stored words` : '');
     S.log.unshift([`Rescanned ${what}: ${pl(n)}${full ? ' (complete)' : ', accepted pages kept'}, template changed on ${R.moved}`, 'You', now()]);
     R.running = false; R.sec = Math.round((performance.now() - R.t0) / 1000);
     render(); badges(); API.kick();
