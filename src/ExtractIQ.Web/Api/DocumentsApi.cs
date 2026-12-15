@@ -25,6 +25,7 @@ public static class DocumentsApi
             if (st.SavePdfs) (tmp, sha, size) = await st.SaveTempAsync(file, ct);
             else (sha, size) = await st.HashAsync(file, ct);
             string? kept = null;   // the stored copy made by this upload, removed again if the upload fails
+            var reused = false;    // the same file is already stored (kept by an accepted version or another copy): shared, never removed here
             try
             {
                 DateTime? lm = lastModified is > 0 ? DateTimeOffset.FromUnixTimeMilliseconds(lastModified.Value).UtcDateTime : null;
@@ -50,9 +51,17 @@ public static class DocumentsApi
                     }
 
                     // uploaded again in a later batch: the new upload replaces the earlier copy. Its sheets that are not in the register go now;
-                    // sheets in the register stay there until the new copy's sheet is accepted (xiq.usp_SaveToRegister then removes them).
+                    // accepted sheets stay for good (accepting the new copy's sheet adds another version).
                     WorkspaceApi.Removed? removed = existing is null ? null : await WorkspaceApi.ReplaceAsync(c, tx, existing.DocumentId);
 
+                    if (kept is null && tmp is not null)
+                    {
+                        var stored = await c.QueryFirstOrDefaultAsync<string?>(@"
+SELECT TOP 1 StoragePath FROM (SELECT StoragePath FROM xiq.Documents WHERE Sha256 = @Sha
+                               UNION ALL SELECT StoragePath FROM xiq.DrawingVersions WHERE Sha256 = @Sha) s
+WHERE ISNULL(StoragePath, N'') <> N'';", new { Sha = sha }, tx);
+                        if (stored is not null && File.Exists(st.FullPath(stored))) { kept = stored; reused = true; }   // the same bytes are stored once
+                    }
                     kept ??= tmp is not null ? st.Keep(tmp, batch, sha) : "";   // empty = the PDF is not stored
                     var id = await c.ExecuteScalarAsync<int>(@"
 -- lock the key so two files of one batch cannot both try to create the batch
@@ -76,6 +85,7 @@ SELECT @Id;", new
                     return new UploadResult(id, false, existing, removed);
                 }, ct);
 
+                if (reused && tmp is not null) StorageService.Discard(tmp);
                 if (res.Duplicate)
                 {
                     if (tmp is not null) StorageService.Discard(tmp);
@@ -89,7 +99,7 @@ SELECT @Id;", new
             catch
             {
                 if (tmp is not null) StorageService.Discard(tmp);
-                if (!string.IsNullOrEmpty(kept)) WorkspaceApi.DeleteFiles(st, [kept], log);   // the row was rolled back, so the copy has no owner
+                if (!reused && !string.IsNullOrEmpty(kept)) WorkspaceApi.DeleteFiles(st, [kept], log);   // the row was rolled back, so the copy has no owner
                 throw;
             }
         }).DisableAntiforgery();

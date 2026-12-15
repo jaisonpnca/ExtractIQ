@@ -69,6 +69,7 @@ app.MapConfigApi();
 app.MapDocumentsApi();
 app.MapPagesApi();
 app.MapRegisterApi();
+app.MapVersionsApi();
 app.MapWorkspaceApi();
 app.MapRulesApi();
 app.MapMeasureApi();

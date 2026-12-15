@@ -297,9 +297,15 @@ WHERE dw.DrawingNumber = @Dwg AND di.PageId <> @PageId;", new { Dwg = dn, PageId
             if (issues.Count > 0)
             {
                 var rev = IntelService.Norm(facts.Revision);
-                if (issues.Any(i => IntelService.Norm(i.Revision) == rev && !string.Equals(i.Sha256, sha, StringComparison.OrdinalIgnoreCase)))
+                // another copy of a revision already accepted (same file or another): kept as its own version, nothing is replaced
+                var copies = issues.Count(i => IntelService.Norm(i.Revision) == rev);
+                if (copies > 0)
+                {
+                    var same = issues.Any(i => IntelService.Norm(i.Revision) == rev && string.Equals(i.Sha256, sha, StringComparison.OrdinalIgnoreCase));
                     intel.Flags.Add(new ServerFlag("SAME_REV_CHANGED", "Revision",
-                        $"Revision {facts.Revision} of {dn} is already in the register from a different file. Accepting this page makes it the latest; the earlier file stays in the history."));
+                        $"Copy {copies + 1} of revision {facts.Revision}: {dn} revision {facts.Revision} is already accepted {(copies == 1 ? "once" : copies + " times")}{(same ? " (also from this same file)" : "")}. "
+                        + "Accepting keeps this sheet as its own version; nothing is replaced."));
+                }
                 var maxRank = issues.Max(i => i.RevRank);
                 if (intel.RevRank is not null && maxRank is not null && intel.RevRank < maxRank)
                 {
@@ -357,8 +363,9 @@ VALUES (@PageId, @NumberFormatId, @Project, @Discipline, @DisciplineFromTitle, @
     }
 
     /// <summary>
-    /// A page is in the register while it is verified and has a drawing number. Accepting a sheet of a re-uploaded file deletes
-    /// the earlier copy's sheet; stored PDFs of copies left empty are added to <paramref name="gone"/>, to delete after the commit.
+    /// A page is in the register while it is verified and has a drawing number. Every acceptance is also kept for good as a version
+    /// (xiq.DrawingVersions), with its changes from the previous version worked out here. Nothing earlier is removed, so
+    /// <paramref name="gone"/> stays empty (kept for callers that delete stored PDFs after their commit).
     /// </summary>
     public static async Task<bool> SyncRegisterAsync(SqlConnection c, SqlTransaction tx, int pageId, string status, PageFacts facts, List<string>? gone = null)
     {
@@ -366,6 +373,8 @@ VALUES (@PageId, @NumberFormatId, @Project, @Discipline, @DisciplineFromTitle, @
         {
             var paths = await c.QueryAsync<string>("EXEC xiq.usp_SaveToRegister @PageId = @PageId;", new { PageId = pageId }, tx);
             gone?.AddRange(paths);
+            try { await VersionService.FillChangesAsync(c, tx, pageId: pageId); }
+            catch (SqlException) { /* worked out again when the versions are listed */ }
             return true;
         }
         await c.ExecuteAsync("EXEC xiq.usp_RemoveFromRegister @PageId = @PageId;", new { PageId = pageId }, tx);

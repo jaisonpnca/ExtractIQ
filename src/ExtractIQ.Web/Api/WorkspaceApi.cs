@@ -8,8 +8,8 @@ namespace ExtractIQ.Web.Api;
 /// Workspace clear and re-upload.
 /// Clear workspace: pages that are NOT in the register are deleted. Pages that are in the register (verified and saved) stay in the
 /// database with all their data and are only hidden from the workspace (Pages.WorkspaceClearedUtc), so the register is never touched.
-/// Re-upload: a PDF uploaded again in a later batch replaces the earlier copy (<see cref="ReplaceAsync"/>). Its register entries stay until
-/// the new copy's sheets are accepted.
+/// Re-upload: a PDF uploaded again in a later batch replaces the earlier copy (<see cref="ReplaceAsync"/>). Its accepted sheets stay.
+/// Accepted sheets are also kept for good as versions (xiq.DrawingVersions): a stored PDF that a version uses is never deleted.
 /// Templates, drawing rules, fields and settings are always kept. There is deliberately no clear button in the Register screen.
 /// </summary>
 public static class WorkspaceApi
@@ -93,13 +93,13 @@ WHERE (@Batch IS NULL OR b.BatchKey = @Batch) AND NOT EXISTS (SELECT 1 FROM xiq.
         await c.ExecuteAsync("INSERT xiq.AuditLog (Action, Entity, EntityId, AfterJson) VALUES (N'ClearWorkspace', N'Batch', 0, @Scope);",
             new { Scope = (batch ?? "ALL") + $": {removed} removed, {kept} kept in the register" }, tx);
 
-        return new Cleared(removed, kept, paths);
+        return new Cleared(removed, kept, await UnusedAsync(c, tx, paths));
     }
 
     /// <summary>
     /// The same file was uploaded again. The earlier copy's sheets that are not in the register are deleted. Sheets in the register
-    /// stay (hidden from the workspace) and the copy is marked replaced; accepting the new copy's sheet removes the old one
-    /// (xiq.usp_SaveToRegister). A copy with nothing in the register is deleted. Run inside the caller's transaction.
+    /// stay for good (hidden from the workspace) and the copy is marked replaced; accepting the new copy's sheet adds another version
+    /// next to them. A copy with nothing in the register is deleted. Run inside the caller's transaction.
     /// </summary>
     public static async Task<Removed> ReplaceAsync(SqlConnection c, SqlTransaction tx, int documentId)
     {
@@ -122,7 +122,20 @@ INSERT xiq.AuditLog (Action, Entity, EntityId, AfterJson)
 VALUES (N'ReplaceDocument', N'Document', @Id, N'replaced by a new upload of the same file; register sheets kept until the new ones are accepted');
 
 SELECT @N AS Pages, (SELECT TOP 1 StoragePath FROM @Gone) AS Path;", new { Id = documentId }, tx);
-        return new Removed(r.Pages, 0, string.IsNullOrEmpty(r.Path) ? [] : [r.Path]);
+        return new Removed(r.Pages, 0, await UnusedAsync(c, tx, string.IsNullOrEmpty(r.Path) ? [] : [r.Path]));
+    }
+
+    /// <summary>The stored PDFs of these paths that no accepted version and no other document uses any more (safe to delete).</summary>
+    public static async Task<List<string>> UnusedAsync(SqlConnection c, SqlTransaction tx, IEnumerable<string> paths)
+    {
+        var list = paths.Where(p => !string.IsNullOrWhiteSpace(p)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var part in list.Chunk(1000))
+            foreach (var p in await c.QueryAsync<string>(
+                "SELECT StoragePath FROM xiq.DrawingVersions WHERE StoragePath IN @P UNION SELECT StoragePath FROM xiq.Documents WHERE StoragePath IN @P;",
+                new { P = part }, tx))
+                used.Add(p);
+        return list.Where(p => !used.Contains(p)).ToList();
     }
 
     /// <summary>Deletes stored PDFs (never anything outside the storage folder) and removes folders left empty.</summary>

@@ -66,8 +66,10 @@ AI	Phase 2
 OCR, password-protected PDFs, QR codes	Out of scope
 Register	No Clear button in the Register screen. The register is cleared from the back end if needed
 Workspace	Has a Clear button so a new set can be uploaded
-Re-upload	Uploading a file again replaces the current data. Sheets already in the register stay there until the new copy's sheet is accepted (14 Dec)
-Same revision, different file	The file accepted last is the latest; the earlier one stays in the history marked as replaced (14 Dec)
+Re-upload	Uploading a file again replaces the sheets that were never accepted. Accepted sheets stay for good (15 Dec)
+Accepted versions	Only accepted data is permanent. Every acceptance is a frozen version in xiq.DrawingVersions (Revision.Copy: 2.1, 2.2 …), also the same file accepted again; an unchanged copy is marked identical. Reopening marks the version withdrawn (kept); accepting again makes a new one. Nothing deletes or replaces a version. The newest accepted copy is current (15 Dec)
+Compare	Register row popup > Versions & compare: revision vs revision, copies of one revision, or any two. Exact differences (values, revision rows, text added/removed with zone and position) worked out on the server; Download for AI gives the same as JSON. The AI summary comes later (15 Dec)
+Duplicates	Same number with a different title, and another copy of an accepted revision, are Info notes: Auto allowed, nothing merged (15 Dec)
 Register view	Saved register only. Each sheet of a multi-sheet PDF counts as its own drawing. # column, Template column (empty when no template), filter dropdowns on one line with the search box, column headings to sort, click a row for the sheet and everything read from it (no warnings) (14 Dec)
 Brand	ExtractIQ (not the PNCA team name), in the app and in exports
 
@@ -99,7 +101,9 @@ ExtractIQ/
 │  ├─ patch_2026-12-14_truth_synonyms_bench.sql
 │  ├─ patch_2026-12-14b_read_committed_snapshot.sql
 │  ├─ patch_2026-12-14c_register_replace_and_template.sql
-│  └─ patch_2026-12-14d_document_indexes.sql
+│  ├─ patch_2026-12-14d_document_indexes.sql
+│  ├─ patch_2026-12-15_accepted_versions.sql
+│  └─ patch_2026-12-15b_extraction_rules.sql
 ├─ docs/ExtractIQ_Concept_Workflow.md
 └─ src/ExtractIQ.Web/
    ├─ Program.cs
@@ -111,7 +115,7 @@ ExtractIQ/
 Setup and run
 SQL Server Express, Developer or LocalDB, plus SSMS.
 New database: run db/ExtractIQ_Database.sql (F5). Check that SELECT * FROM xiq.FieldDefs; SELECT * FROM xiq.Templates; returns 11 fields and 1 template.
-Existing database from before 10 Dec: run db/patch_2026-12-10b_register_all_data.sql (it includes the earlier patch). Then run the 14 Dec patches in order: patch_2026-12-14_truth_synonyms_bench.sql, patch_2026-12-14b_read_committed_snapshot.sql (stop the app first), patch_2026-12-14c_register_replace_and_template.sql, patch_2026-12-14d_document_indexes.sql.
+Existing database from before 10 Dec: run db/patch_2026-12-10b_register_all_data.sql (it includes the earlier patch). Then run the 14 Dec patches in order: patch_2026-12-14_truth_synonyms_bench.sql, patch_2026-12-14b_read_committed_snapshot.sql (stop the app first), patch_2026-12-14c_register_replace_and_template.sql, patch_2026-12-14d_document_indexes.sql. Then patch_2026-12-15_accepted_versions.sql (makes a version of every sheet already in the register), then patch_2026-12-15b_extraction_rules.sql (Scale "As indicated", drawing numbers ending in a letter).
 Set appsettings.json:
 json
 "ConnectionStrings": { "ExtractIQ": "Server=(localdb)\\MSSQLLocalDB;Database=ExtractIQ;Trusted_Connection=True;TrustServerCertificate=True" },
@@ -152,7 +156,7 @@ Field values are never truncated, in the UI, database or exports.
 Fields are user-defined. The seeded list is a starter preset.
 Rules live in database rows and are editable in Settings. Nothing is hard-coded for PNCA.
 A corrected value keeps what was read in OriginalValue.
-Every revision received is kept as its own issue. Nothing is superseded.
+Every revision received is kept as its own issue. Nothing is superseded. Every acceptance is also kept for good as a version (xiq.DrawingVersions).
 When AI is added: send short snippets only, never whole PDFs; company-approved AI only.
 7. Workflow
 #	Step	Where	What happens	Tables
@@ -187,8 +191,8 @@ Revision table	Latest row must equal the title block revision	–	REV_MATCH
 Stage	Stage text → stage code, checked against the revision prefix	Stages	STAGE_REV
 8.3 Register checks
 Check	Rule	Flag
-Duplicate	Same drawing number, different title in the same batch	DUPLICATE
-Same revision, different file	Number and revision already saved from another file	SAME_REV_CHANGED
+Duplicate	Same drawing number, different title in the same batch (Info, listed under Logic review)	DUPLICATE
+Another copy	Number and revision already accepted (Info: kept as a new version)	SAME_REV_CHANGED
 Older revision	Lower rank than one already in the register	REV_OLDER
 Title changed	Differs from the previous issue	TITLE_CHANGED
 Sheet gaps	Missing numbers in a project / discipline / zone / series run	SEQ_GAP
@@ -199,8 +203,8 @@ The drawing number pattern check and the file name check are switched off in Set
 Rank	Code	Severity	Note
 100	NO_TEXT	Error	Sheet has no text
 95	MISSING	Error	Required value missing
-90	DUPLICATE	Error	Same drawing number twice with different titles
-89	SAME_REV_CHANGED	Error	Same number and revision from a different file
+45	DUPLICATE	Info	Same drawing number with a different title (kept as it is)
+35	SAME_REV_CHANGED	Info	Another copy of a revision already accepted
 88	REV_MATCH	Error	Title block revision differs from the revision table
 85	REV_OLDER	Warn	Older than a revision already in the register
 80	TPL_NONE	Warn	Template not found
@@ -226,9 +230,9 @@ Settings and people	Users, Settings, Projects (provision only)
 Fields and templates	FieldDefs, Templates, TemplateBoxes, TemplateVersions
 Rules	NumberFormats, Disciplines, SheetTypes, RevisionPrefixes, Stages, CheckCodes
 Uploads	Batches, Documents, Pages, PageText, PageRaw, PageFields, PageRevisions, PageDrawingInfo, PageFlags
-Register	Drawings, DrawingIssues, AuditLog
+Register	Drawings, DrawingIssues, DrawingVersions (every acceptance, frozen), AuditLog
 Views	vAttentionQueue, vRegister (R1–R15), vDrawingHistory, vSheetGaps
-Procedures	usp_SaveToRegister, usp_RemoveFromRegister, usp_RefreshDrawing
+Procedures	usp_SaveToRegister, usp_AddVersion, usp_RemoveFromRegister, usp_RefreshDrawing
 
 A full-text index on PageText is created only if Full-Text Search is installed.
 
@@ -284,6 +288,9 @@ GET	/api/pages/{key}/raw	Raw PDF items
 GET	/api/register	Register
 GET	/api/register/fields	All field values of the latest sheets
 GET	/api/register/{drawingId}/history	Revision history
+GET	/api/register/{drawingId}/versions	Accepted versions (also /api/versions?number=)
+GET	/api/versions/compare?a=&b=	Differences between two versions (&download=1: JSON file for AI)
+GET	/api/versions/{id}/pdf	Stored PDF of a version
 GET	/api/register/gaps	Sheet number gaps
 GET	/api/register/summary	Summary
 POST	/api/workspace/clear	Clear the workspace (one batch or all)

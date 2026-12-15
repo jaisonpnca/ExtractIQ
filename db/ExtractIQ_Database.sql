@@ -383,6 +383,47 @@ CREATE TABLE xiq.DrawingIssues (
 );
 CREATE INDEX IX_DrawingIssues_Drawing ON xiq.DrawingIssues(DrawingId, RevRank DESC);
 
+/* Every acceptance kept for good: a frozen copy of the sheet (fields, revision table, text, word positions, file).
+   Reopening, editing, Clear workspace or uploading again never change it. Label: Revision.CopyNo (2.1, 2.2 …). */
+CREATE TABLE xiq.DrawingVersions (
+    VersionId       int IDENTITY PRIMARY KEY,
+    DrawingNumber   nvarchar(400) NOT NULL,                    -- as accepted (a corrected number files the version under the corrected one)
+    Revision        nvarchar(100) NULL,
+    RevRank         int NULL,
+    CopyNo          int NOT NULL,                              -- 1, 2, 3 … per drawing number and revision: label Revision.CopyNo
+    StageCode       nvarchar(20)  NULL,
+    Title           nvarchar(max) NULL,
+    IssueDate       date NULL,
+    -- where it came from (no foreign keys: the page and document may be gone later, the version stays)
+    PageId          int NULL,
+    PageKey         int NULL,
+    PageNo          int NULL,
+    DocumentId      int NULL,
+    FileName        nvarchar(400) NULL,
+    RelativePath    nvarchar(800) NULL,
+    StoragePath     nvarchar(800) NULL,                        -- the stored PDF; kept while any version uses it
+    Sha256          char(64) NULL,
+    BatchKey        nvarchar(40) NULL,
+    TemplateKey     int NULL,
+    WidthMm         decimal(7,1) NULL,
+    HeightMm        decimal(7,1) NULL,
+    -- the frozen data
+    FieldsJson      nvarchar(max) NULL,                        -- [{FieldName, Value, ValuesJson, OriginalValue, Source, Confidence, X0..Y1}]
+    RevisionsJson   nvarchar(max) NULL,                        -- revision table rows
+    FullText        nvarchar(max) NULL,
+    WordsJson       varbinary(max) NULL,                       -- COMPRESS(words with positions), as xiq.PageRaw
+    ContentHash     char(64) NOT NULL,                         -- fields + revision table + text: equal hash = identical content
+    IdenticalToId   int NULL,                                  -- an earlier version of the same revision with the same content
+    PrevVersionId   int NULL,                                  -- the version ChangeJson compares with
+    ChangeJson      nvarchar(max) NULL,                        -- differences from PrevVersionId, worked out when accepted
+    AcceptedBy      nvarchar(10) NOT NULL DEFAULT N'JR',
+    AcceptedAtUtc   datetime2 NOT NULL DEFAULT sysutcdatetime(),
+    WithdrawnAtUtc  datetime2 NULL                             -- the page was reopened: kept, but no longer current
+);
+CREATE INDEX IX_DrawingVersions_Number ON xiq.DrawingVersions(DrawingNumber, RevRank, CopyNo);
+CREATE INDEX IX_DrawingVersions_Page ON xiq.DrawingVersions(PageId) WHERE WithdrawnAtUtc IS NULL;
+CREATE INDEX IX_DrawingVersions_Storage ON xiq.DrawingVersions(Sha256) INCLUDE (StoragePath);
+
 CREATE TABLE xiq.AuditLog (
     AuditId         bigint IDENTITY PRIMARY KEY,
     UserInitials    nvarchar(10) NOT NULL DEFAULT 'JR',
@@ -459,7 +500,7 @@ INSERT xiq.FieldDefs (FieldDefId, Name, DataType, LineMode, Pattern, Synonyms, I
  (2,  N'Title',            N'Text',  N'Join',  NULL,                                      N'Title|DRAWING TITLE|SHEET TITLE', 1, 0, 0, 3, 2),
  (3,  N'Revision',         N'Code',  N'Join',  N'^[A-Z0-9]{1,3}$',                        N'Rev|REVISION|REV NO', 1, 0, 0, NULL, 3),
  (4,  N'Stage',            N'Text',  N'Join',  NULL,                                      N'STAGE|STATUS|PURPOSE OF ISSUE', 0, 0, 0, NULL, 4),
- (5,  N'Scale',            N'Text',  N'Join',  N'^(1:\d{1,4}|NTS|AS SHOWN)$',             N'SCALE', 0, 0, 0, NULL, 5),
+ (5,  N'Scale',            N'Text',  N'Join',  N'^(1\s*:\s*\d{1,5}|NTS|N\.T\.S\.?|AS SHOWN|AS INDICATED|As shown|As indicated)$', N'SCALE', 0, 0, 0, NULL, 5),
  (6,  N'Date',             N'Date',  N'Join',  N'^\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}$',      N'DATE|ISSUE DATE', 0, 0, 0, NULL, 6),
  (7,  N'Project',          N'Text',  N'Join',  NULL,                                      N'Project|PROJECT NAME', 0, 0, 0, NULL, 7),
  (8,  N'Drawn By',         N'Text',  N'Join',  NULL,                                      N'DRAWN|DRAWN BY', 0, 0, 0, NULL, 8),
@@ -496,7 +537,7 @@ VALUES (1, 3, N'{"note":"seeded from ExtractIQ v3 built-in template"}');
 
 /* Drawing number formats (most specific first) */
 INSERT xiq.NumberFormats (Name, Pattern, Example, Priority) VALUES
- (N'PNCA 6 parts',  N'^(?<project>\d{4,6})-(?<discipline>[A-Z]{2,3})-(?<zone>[A-Z0-9]{2,4})-(?<series>[A-Z0-9]{2})-(?<sheet>\d{3,4})-(?<suffix>\d{2})$', N'24026-AR-T01-02-120-00', 20),
+ (N'PNCA 6 parts',  N'^(?<project>\d{4,6})-(?<discipline>[A-Z]{2,3})-(?<zone>[A-Z0-9]{2,4})-(?<series>[A-Z0-9]{2})-(?<sheet>\d{3,4})-(?<suffix>\d{2}[A-Z]?)$', N'24026-AR-T01-02-120-00, 24026-LA-APT-00-100-07B', 20),
  (N'PNCA 5 parts',  N'^(?<project>\d{4,6})-(?<discipline>[A-Z]{2,3})-(?<zone>[A-Z0-9]{2,4})-(?<series>[A-Z0-9]{2})-(?<sheet>\d{3,4})$',                    N'22017-AR-APT-02-100',    10),
  (N'ISO 19650 style', N'^(?<project>[A-Z0-9]{2,6})-(?<originator>[A-Z0-9]{2,6})-(?<zone>[A-Z0-9]{1,4})-(?<level>[A-Z0-9]{2,3})-(?<type>[A-Z]{2})-(?<discipline>[A-Z]{1,2})-(?<sheet>\d{4,6})$', N'PRJ-PNC-T1-L02-DR-A-0001', 5);
 
@@ -551,8 +592,8 @@ INSERT xiq.Stages (Code, Name, Keywords, StageRank, IsForConstruction) VALUES
 INSERT xiq.CheckCodes (Code, Severity, AttentionRank, ShortNote, Stage) VALUES
  (N'NO_TEXT',          N'Error', 100, N'Sheet has no text',                         N'Read'),
  (N'MISSING',          N'Error',  95, N'Required value missing',                    N'Extract'),
- (N'DUPLICATE',        N'Error',  90, N'Same drawing number twice with different titles', N'Register'),
- (N'SAME_REV_CHANGED', N'Error',  89, N'Same number and revision already in the register from a different file (accepting makes this file the latest)', N'Register'),
+ (N'DUPLICATE',        N'Info',   45, N'Same drawing number as another sheet with a different title (kept as it is)', N'Register'),
+ (N'SAME_REV_CHANGED', N'Info',   35, N'Another copy of a revision already accepted (kept as a new version)', N'Register'),
  (N'REV_MATCH',        N'Error',  88, N'Title block revision differs from the revision table', N'Extract'),
  (N'REV_OLDER',        N'Warn',   85, N'Older than a revision already in the register', N'Register'),
  (N'TPL_NONE',         N'Warn',   80, N'Template not found',                        N'Extract'),
@@ -662,7 +703,8 @@ GO
       Every revision received is kept as its own issue and nothing is sent
       outside this database. When two different files carry the same
       revision, the one accepted last is the latest; the other stays in the
-      history marked as replaced (IsConflict = 1).
+      history marked as an earlier copy (IsConflict = 1). Every acceptance is
+      also kept for good in xiq.DrawingVersions.
    --------------------------------------------------------------------- */
 
 /* Recalculate the register row of one drawing from its issues (display only) */
@@ -710,7 +752,7 @@ BEGIN
 END
 GO
 
-/* Take a page out of the register (when it is reopened for edits) */
+/* Take a page out of the register (when it is reopened for edits). Its accepted version is kept, marked withdrawn. */
 CREATE PROCEDURE xiq.usp_RemoveFromRegister
     @PageId int,
     @User   nvarchar(10) = N'JR'
@@ -718,6 +760,7 @@ AS
 BEGIN
     SET NOCOUNT ON;
     SET XACT_ABORT ON;
+    UPDATE xiq.DrawingVersions SET WithdrawnAtUtc = SYSUTCDATETIME() WHERE PageId = @PageId AND WithdrawnAtUtc IS NULL;
     DECLARE @DrawingId int = (SELECT DrawingId FROM xiq.DrawingIssues WHERE PageId = @PageId);
     IF @DrawingId IS NULL RETURN;
 
@@ -729,7 +772,71 @@ BEGIN
 END
 GO
 
-/* Save a verified page to the register (again, if its values changed) */
+/* Add a version for an accepted page, unless its current version already holds the same content */
+CREATE PROCEDURE xiq.usp_AddVersion
+    @PageId     int,
+    @User       nvarchar(10) = N'JR',
+    @AcceptedAt datetime2 = NULL
+AS
+BEGIN
+    SET NOCOUNT ON;
+    DECLARE @Dwg nvarchar(400), @Rev nvarchar(100), @Title nvarchar(max), @RevRank int, @Stage nvarchar(20), @IssueDate date;
+    SELECT @Dwg = NULLIF(LTRIM(RTRIM(p.DrawingNumber)), N''), @Rev = p.Revision, @Title = p.Title, @RevRank = i.RevRank, @Stage = i.StageCode
+    FROM xiq.Pages p LEFT JOIN xiq.PageDrawingInfo i ON i.PageId = p.PageId
+    WHERE p.PageId = @PageId;
+    IF @Dwg IS NULL RETURN;
+    SELECT TOP 1 @IssueDate = DateIso FROM xiq.PageRevisions WHERE PageId = @PageId AND IsLatest = 1;
+
+    DECLARE @F nvarchar(max) = (SELECT FieldName, Value, ValuesJson, OriginalValue, Source, Confidence, PatternOk, X0, Y0, X1, Y1, CorrectedBy
+                                FROM xiq.PageFields WHERE PageId = @PageId ORDER BY FieldName FOR JSON PATH, INCLUDE_NULL_VALUES);
+    DECLARE @R nvarchar(max) = (SELECT Seq, RevCode, Description, DatePrinted, DateIso, ByText, IsLatest, RevRank
+                                FROM xiq.PageRevisions WHERE PageId = @PageId ORDER BY Seq FOR JSON PATH, INCLUDE_NULL_VALUES);
+    DECLARE @T nvarchar(max) = (SELECT FullText FROM xiq.PageText WHERE PageId = @PageId);
+    DECLARE @HF nvarchar(max) = (SELECT FieldName, Value, ValuesJson FROM xiq.PageFields WHERE PageId = @PageId ORDER BY FieldName FOR JSON PATH);
+    DECLARE @HR nvarchar(max) = (SELECT Seq, RevCode, Description, DatePrinted, ByText FROM xiq.PageRevisions WHERE PageId = @PageId ORDER BY Seq FOR JSON PATH);
+    DECLARE @H char(64) = CONVERT(char(64), HASHBYTES('SHA2_256', CONCAT(@Dwg, N'|', @Rev, N'|', @HF, N'|', @HR, N'|', @T)), 2);
+
+    /* saved again while still accepted (every save of an accepted page passes here): nothing new */
+    DECLARE @Cur int = (SELECT TOP 1 VersionId FROM xiq.DrawingVersions WHERE PageId = @PageId AND WithdrawnAtUtc IS NULL ORDER BY VersionId DESC);
+    IF @Cur IS NOT NULL AND EXISTS (SELECT 1 FROM xiq.DrawingVersions WHERE VersionId = @Cur AND ContentHash = @H) RETURN;
+    /* accepted with other content (or another number) without being reopened first: the older version is withdrawn */
+    IF @Cur IS NOT NULL UPDATE xiq.DrawingVersions SET WithdrawnAtUtc = SYSUTCDATETIME() WHERE PageId = @PageId AND WithdrawnAtUtc IS NULL;
+
+    DECLARE @Copy int = 1 + ISNULL((SELECT MAX(CopyNo) FROM xiq.DrawingVersions WITH (UPDLOCK, HOLDLOCK)
+                                    WHERE DrawingNumber = @Dwg AND ISNULL(Revision, N'') = ISNULL(@Rev, N'')), 0);
+    /* identical: an earlier copy of the same revision with the same content (also one withdrawn since) */
+    DECLARE @Ident int = (SELECT TOP 1 VersionId FROM xiq.DrawingVersions
+                          WHERE DrawingNumber = @Dwg AND ISNULL(Revision, N'') = ISNULL(@Rev, N'') AND ContentHash = @H
+                          ORDER BY CASE WHEN WithdrawnAtUtc IS NULL THEN 0 ELSE 1 END, AcceptedAtUtc DESC, VersionId DESC);
+    /* compared with: the newest copy of the same revision (also one withdrawn since), else the newest version of an earlier revision */
+    DECLARE @Prev int = (SELECT TOP 1 VersionId FROM xiq.DrawingVersions
+                         WHERE DrawingNumber = @Dwg AND ISNULL(Revision, N'') = ISNULL(@Rev, N'')
+                         ORDER BY AcceptedAtUtc DESC, VersionId DESC);
+    IF @Prev IS NULL SET @Prev = (SELECT TOP 1 VersionId FROM xiq.DrawingVersions
+                                  WHERE DrawingNumber = @Dwg AND WithdrawnAtUtc IS NULL AND (@RevRank IS NULL OR RevRank IS NULL OR RevRank < @RevRank)
+                                  ORDER BY ISNULL(RevRank, -1) DESC, AcceptedAtUtc DESC, VersionId DESC);
+
+    INSERT xiq.DrawingVersions (DrawingNumber, Revision, RevRank, CopyNo, StageCode, Title, IssueDate,
+        PageId, PageKey, PageNo, DocumentId, FileName, RelativePath, StoragePath, Sha256, BatchKey, TemplateKey, WidthMm, HeightMm,
+        FieldsJson, RevisionsJson, FullText, WordsJson, ContentHash, IdenticalToId, PrevVersionId, ChangeJson, AcceptedBy, AcceptedAtUtc)
+    SELECT @Dwg, @Rev, @RevRank, @Copy, @Stage, @Title, @IssueDate,
+        p.PageId, p.PageKey, p.PageNo, d.DocumentId, d.FileName, d.RelativePath, d.StoragePath, d.Sha256, b.BatchKey, p.TemplateKey, p.WidthMm, p.HeightMm,
+        @F, @R, @T, r.WordsJson, @H, @Ident, @Prev,
+        CASE WHEN @Ident IS NOT NULL AND @Ident = @Prev THEN N'{"identical":true,"summary":"Identical"}' END,
+        @User, ISNULL(@AcceptedAt, SYSUTCDATETIME())
+    FROM xiq.Pages p
+    JOIN xiq.Documents d ON d.DocumentId = p.DocumentId
+    JOIN xiq.Batches   b ON b.BatchId = d.BatchId
+    LEFT JOIN xiq.PageRaw r ON r.PageId = p.PageId
+    WHERE p.PageId = @PageId;
+
+    INSERT xiq.AuditLog (UserInitials, Action, Entity, EntityId, AfterJson)
+    VALUES (@User, N'AddVersion', N'Page', @PageId, CONCAT(@Dwg, N' ', ISNULL(@Rev, N'-'), N'.', @Copy, CASE WHEN @Ident IS NOT NULL THEN N' (identical)' END));
+END
+GO
+
+/* Save a verified page to the register (again, if its values changed) and keep it as a version.
+   Earlier accepted copies, of this file or any other, are never removed. */
 CREATE PROCEDURE xiq.usp_SaveToRegister
     @PageId int,
     @User   nvarchar(10) = N'JR'
@@ -740,11 +847,11 @@ BEGIN
 
     DECLARE @Dwg nvarchar(400), @Rev nvarchar(100), @Title nvarchar(max), @Proj nvarchar(50), @Status nvarchar(20),
             @RevRank int, @Stage nvarchar(20), @Disc nvarchar(10), @Zone nvarchar(20),
-            @SheetType nvarchar(20), @Levels nvarchar(400), @IssueDate date, @Sha char(64), @DocId int, @PageNo int;
+            @SheetType nvarchar(20), @Levels nvarchar(400), @IssueDate date, @Sha char(64);
 
     SELECT @Dwg = NULLIF(LTRIM(RTRIM(p.DrawingNumber)), N''), @Rev = p.Revision, @Title = p.Title, @Proj = p.ProjectNumber,
            @Status = p.Status, @RevRank = i.RevRank, @Stage = i.StageCode, @Disc = i.DisciplineCode, @Zone = i.ZoneCode,
-           @SheetType = i.SheetTypeCode, @Levels = i.LevelsJson, @Sha = d.Sha256, @DocId = p.DocumentId, @PageNo = p.PageNo
+           @SheetType = i.SheetTypeCode, @Levels = i.LevelsJson, @Sha = d.Sha256
     FROM xiq.Pages p
     JOIN xiq.Documents d ON d.DocumentId = p.DocumentId
     LEFT JOIN xiq.PageDrawingInfo i ON i.PageId = p.PageId
@@ -773,52 +880,29 @@ BEGIN
         SET @DrawingId = SCOPE_IDENTITY();
     END
 
-    /* same number and revision already saved from a different file */
-    DECLARE @Conflict bit = CASE WHEN EXISTS (
-        SELECT 1 FROM xiq.DrawingIssues di
-        JOIN xiq.Pages p2     ON p2.PageId = di.PageId
-        JOIN xiq.Documents d2 ON d2.DocumentId = p2.DocumentId
-        WHERE di.DrawingId = @DrawingId AND ISNULL(di.Revision, N'') = ISNULL(@Rev, N'') AND d2.Sha256 <> @Sha AND di.IsConflict = 0)
+    /* same number and revision already accepted: kept as another copy (a new version) */
+    DECLARE @Copy bit = CASE WHEN EXISTS (
+        SELECT 1 FROM xiq.DrawingIssues di WHERE di.DrawingId = @DrawingId AND ISNULL(di.Revision, N'') = ISNULL(@Rev, N''))
         THEN 1 ELSE 0 END;
 
     INSERT xiq.DrawingIssues (DrawingId, PageId, Revision, RevRank, StageCode, Title, IssueDate, IsConflict, ReceivedAtUtc)
     VALUES (@DrawingId, @PageId, @Rev, @RevRank, @Stage, @Title, @IssueDate, 0, ISNULL(@Received, SYSUTCDATETIME()));
 
-    /* the same file was uploaded again: its earlier copy kept this sheet in the register until now. Accepting the new
-       copy's sheet replaces it: the earlier sheet, and the earlier document once it has no sheets left, are deleted. */
-    DECLARE @Old TABLE (PageId int PRIMARY KEY, DocumentId int, DrawingId int NULL);
-    INSERT @Old (PageId, DocumentId, DrawingId)
-    SELECT p2.PageId, p2.DocumentId, di.DrawingId
-    FROM xiq.Pages p2
-    JOIN xiq.Documents d2 ON d2.DocumentId = p2.DocumentId
-    LEFT JOIN xiq.DrawingIssues di ON di.PageId = p2.PageId
-    WHERE d2.Sha256 = @Sha AND d2.ReplacedUtc IS NOT NULL AND d2.DocumentId <> @DocId AND p2.PageNo = @PageNo;
-    DELETE di FROM xiq.DrawingIssues di JOIN @Old o ON o.PageId = di.PageId;
-    DELETE p  FROM xiq.Pages p JOIN @Old o ON o.PageId = p.PageId;
+    EXEC xiq.usp_AddVersion @PageId = @PageId, @User = @User;
 
     EXEC xiq.usp_RefreshDrawing @DrawingId;
     IF @OldDrawingId IS NOT NULL AND @OldDrawingId <> @DrawingId EXEC xiq.usp_RefreshDrawing @OldDrawingId;
-    DECLARE @Rd int = (SELECT MIN(DrawingId) FROM @Old WHERE DrawingId <> @DrawingId AND DrawingId <> ISNULL(@OldDrawingId, -1));
-    WHILE @Rd IS NOT NULL
-    BEGIN
-        EXEC xiq.usp_RefreshDrawing @Rd;
-        SET @Rd = (SELECT MIN(DrawingId) FROM @Old WHERE DrawingId > @Rd AND DrawingId <> @DrawingId AND DrawingId <> ISNULL(@OldDrawingId, -1));
-    END
 
-    DECLARE @Gone TABLE (StoragePath nvarchar(800));
-    DELETE d OUTPUT deleted.StoragePath INTO @Gone
-    FROM xiq.Documents d
-    WHERE d.DocumentId IN (SELECT DocumentId FROM @Old) AND NOT EXISTS (SELECT 1 FROM xiq.Pages p WHERE p.DocumentId = d.DocumentId);
-
-    INSERT xiq.AuditLog (UserInitials, Action, Entity, EntityId, AfterJson)
-    VALUES (@User, N'SaveToRegister', N'Page', @PageId,
-            CONCAT(N'{"drawing":"', STRING_ESCAPE(@Dwg, 'json'), N'","revision":"', STRING_ESCAPE(ISNULL(@Rev, N''), 'json'),
-                   N'","replacesFile":', CASE WHEN @Conflict = 1 THEN N'true' ELSE N'false' END, N'}'));
+    IF @Received IS NULL
+        INSERT xiq.AuditLog (UserInitials, Action, Entity, EntityId, AfterJson)
+        VALUES (@User, N'SaveToRegister', N'Page', @PageId,
+                CONCAT(N'{"drawing":"', STRING_ESCAPE(@Dwg, 'json'), N'","revision":"', STRING_ESCAPE(ISNULL(@Rev, N''), 'json'),
+                       N'","anotherCopy":', CASE WHEN @Copy = 1 THEN N'true' ELSE N'false' END, N'}'));
 
     COMMIT;
 
-    /* stored PDFs of replaced copies that were deleted: the app removes the files after its commit */
-    SELECT StoragePath FROM @Gone WHERE StoragePath <> N'';
+    /* nothing is deleted any more; the empty list keeps the caller's contract (stored PDFs to delete) */
+    SELECT CAST(NULL AS nvarchar(800)) AS StoragePath WHERE 1 = 0;
 END
 GO
 

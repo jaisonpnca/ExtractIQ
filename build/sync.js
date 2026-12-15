@@ -363,9 +363,9 @@ API.regPopup = async (id, pageKey) => {
       '<div class="cb"><i style="width:' + ((f.conf || 0) * 100) + '%;background:' + confCol(f.conf || 0) + '"></i></div>' + (f.box || (f.src === 'Manual' && f.orig != null) ? '<small class="rploc">' + e([f.box ? 'at ' + mm(f.box) : '', f.src === 'Manual' && f.orig != null ? 'read as ' + f.orig : ''].filter(Boolean).join(' · ')) + '</small>' : '') + '</div>'; }).join('');
   const revsHTML = '<div class="rvb"><div class="rvh"><b>Revisions</b><span>' + rsum + '</span></div>' + (revs.length ? '<div class="rvw"><table class="rvt"><thead><tr><th>Rev</th><th>Description</th><th>Date</th><th>By</th></tr></thead><tbody>' +
     revs.map((x, i) => '<tr class="' + (x === L ? 'lt' : '') + '"' + (x.box ? ' data-rpr="' + i + '" style="cursor:pointer" title="Show on the sheet: ' + e(mm(x.box)) + '"' : '') + '><td><input readonly value="' + e(x.rev) + '"></td><td><input readonly value="' + e(x.desc) + '"></td><td><input readonly value="' + e(x.date) + '"></td><td><input readonly value="' + e(x.by) + '"></td></tr>').join('') + '</tbody></table></div>' : '') + '</div>';
-  $('#moB').innerHTML = viewerHTML(p, { id: 'mvb' }) + '<aside class="glass rpd" aria-label="Drawing data"><div class="wdb">' +
+  $('#moB').innerHTML = viewerHTML(p, { id: 'mvb' }) + '<aside class="glass rpd" aria-label="Drawing data"><div class="rptab"><button class="btn sm pri" data-rptab="data">Sheet data</button><button class="btn sm" data-rptab="ver" title="Every accepted version of this drawing, and comparing two of them">Versions &amp; compare</button></div><div class="wdb" id="rpdata">' +
     '<div class="wdh"><div style="min-width:0"><span class="sample">' + (p.pages > 1 ? 'Page ' + p.pageNo + ' of ' + p.pages + ' · ' : '') + e(p.iso) + ' ' + Math.round(p.wMm) + '×' + Math.round(p.hMm) + ' mm · ' + (p.words || []).length + ' words</span><h3>' + e(val(p, 'Drawing Number') || d.DrawingNumber || p.file) + '</h3><span class="sample" style="overflow-wrap:anywhere">' + e(p.file) + '</span></div>' +
-      (cur.IsLatest === 0 ? '<span class="pill p-mute">' + (cur.IsConflict ? 'Replaced by a later file' : 'Earlier issue') + '</span>' : '<span class="pill p-ok">Latest · Rev ' + e(cur.Revision ?? d.LatestRevision ?? '') + '</span>') + '</div>' +
+      (cur.IsLatest === 0 ? '<span class="pill p-mute">' + (cur.IsConflict ? 'Earlier copy of this revision' : 'Earlier issue') + '</span>' : '<span class="pill p-ok">Latest · Rev ' + e(cur.Revision ?? d.LatestRevision ?? '') + '</span>') + '</div>' +
     '<div class="wact"><button class="btn" data-rpraw="1" title="Every word, text item, line and annotation with its position on the sheet">Raw data &amp; locations</button>' + (docId ? '<a class="btn" href="' + API.url + '/documents/' + docId + '/pdf" target="_blank" rel="noopener" style="justify-content:center">Open the PDF</a>' : '') + '</div>' +
     '<div class="fld"><label><span>Template</span><span>' + (p.tplId ? 'score ' + (p.score || 0).toFixed(2) : p.method === 'Pairing' ? 'none · read by labels' : 'none') + '</span></label><input readonly value="' + e(tpl ? tplName(p.tplId) : p.tplId ? 'Template deleted' : '') + '" placeholder="No template"></div>' +
     API.intelHTML(p) +
@@ -376,11 +376,106 @@ API.regPopup = async (id, pageKey) => {
     '<div class="ibox"><div class="ih"><b>Location</b></div><div class="igrid">' + row('File', e(p.file)) + row('Folder path', e(d.RelativePath || (p.docMeta || {}).path || '')) + row('Sheet', e(p.pageNo + (p.pages > 1 ? ' of ' + p.pages : ''))) + row('Batch', e(p.batch || d.BatchKey)) +
       row('Accepted', e(fmtRecv(cur.ReceivedAtUtc || d.LastIssuedUtc))) + row('Size', e(Math.round(p.wMm) + ' × ' + Math.round(p.hMm) + ' mm' + (p.iso ? ' · ' + p.iso : '') + (p.orient ? ' · ' + p.orient : ''))) + row('Text layer', e(p.quality)) + '</div></div>' +
     (H.length ? '<div class="rvb"><div class="rvh"><b>Revisions received</b><span>' + H.length + '</span></div><div class="rvw"><table class="rpt"><thead><tr><th>Rev</th><th>Stage</th><th>Accepted</th><th>File</th><th></th></tr></thead><tbody>' + H.map(h => '<tr' + (h.PageKey === key ? ' class="lt"' : '') + '><td class="mono"><b>' + e(h.Revision) + '</b></td><td>' + e(h.StageCode) + '</td><td class="nw">' + e(fmtRecv(h.ReceivedAtUtc)) + '</td><td style="overflow-wrap:anywhere">' + e(h.FileName) + '</td><td class="nw">' +
-      (h.IsLatest ? '<span class="pill p-ok">Latest</span>' : h.IsConflict ? '<span class="pill p-mute">Replaced</span>' : '') + (h.PageKey !== key ? ' <button class="btn sm" data-rpshow="' + h.PageKey + '">Show</button>' : '') + '</td></tr>').join('') + '</tbody></table></div></div>' : '') +
-    '</div></aside>';
+      (h.IsLatest ? '<span class="pill p-ok">Latest</span>' : h.IsConflict ? '<span class="pill p-mute">Earlier copy</span>' : '') + (h.PageKey !== key ? ' <button class="btn sm" data-rpshow="' + h.PageKey + '">Show</button>' : '') + '</td></tr>').join('') + '</tbody></table></div></div>' : '') +
+    '</div><div class="wdb" id="rpver" hidden></div></aside>';
   const boxes = () => Object.entries(p.fields || {}).filter(([, f]) => f.box && f.v && String(f.v).length).map(([k, f], i) => ({ box: f.box, name: k, c: COLORS[i % COLORS.length] }));
   mo.rpV = mountViewer($('#mvb'), p, { boxes, start: 'tb' });
 };
+/* ---------- accepted versions of a drawing, and comparing two of them ----------
+   Every acceptance is a version (Revision.Copy: 2.1, 2.2 …), kept for good. Compare by revision (the current copy of each),
+   copies of one revision, or any two ticked. The differences are exact (worked out on the server, no AI); Download for AI
+   saves the same comparison as JSON, to give to an AI later. */
+const VS = { id: null, list: [], mode: 'rev', a: null, b: null, rev: null, tick: new Set(), res: null, all: {} };
+const vRev = v => v.Revision == null ? '' : String(v.Revision);
+const vCurOf = r => VS.list.find(v => vRev(v) === r && v.IsCurrent) || VS.list.find(v => vRev(v) === r && !v.WithdrawnAtUtc) || VS.list.find(v => vRev(v) === r);
+const vRevs = () => [...new Set(VS.list.map(vRev))];
+API.verDefaults = () => {
+  const revs = vRevs(), byRev = r => VS.list.filter(v => vRev(v) === r);
+  VS.rev = revs.slice().sort((x, y) => byRev(y).length - byRev(x).length)[0] ?? '';
+  if (revs.length >= 2) { VS.mode = 'rev'; VS.b = vCurOf(revs[0]).VersionId; VS.a = vCurOf(revs[1]).VersionId; }
+  else { VS.mode = 'copy'; const c = byRev(VS.rev); VS.b = c[0] && c[0].VersionId; VS.a = c[1] && c[1].VersionId; }
+};
+API.verLoad = async id => {
+  const el = $('#rpver'); if (!el) return;
+  el.innerHTML = '<p class="sample">Loading the versions…</p>';
+  try { VS.list = await API.req('GET', '/register/' + id + '/versions'); }
+  catch (e) { el.innerHTML = '<p class="sample" style="color:var(--red)">The versions could not be loaded: ' + esc(e.message) + '</p>'; return; }
+  VS.id = id; VS.res = null; VS.tick = new Set(); VS.all = {}; API.verDefaults(); API.verPaint();
+};
+API.verPair = () => VS.mode === 'tick' ? (VS.tick.size === 2 ? [...VS.tick] : null) : (VS.a && VS.b && VS.a !== VS.b ? [VS.a, VS.b] : null);
+API.verPaint = () => {
+  const el = $('#rpver'); if (!el) return;
+  const L = VS.list;
+  if (!L.length) { el.innerHTML = '<p class="sample">No accepted versions yet. A sheet becomes a version when it is accepted.</p>'; return; }
+  const e = v => esc(v == null ? '' : String(v)), revs = vRevs();
+  const vopt = (vs, sel, lab) => vs.map(v => '<option value="' + v.VersionId + '"' + (v.VersionId === sel ? ' selected' : '') + '>' + e(lab ? lab(v) : v.Label) + (v.WithdrawnAtUtc ? ' (withdrawn)' : v.IsCurrent ? ' (current)' : '') + ' · ' + e(fmtRecv(v.AcceptedAtUtc)) + '</option>').join('');
+  const curs = revs.map(vCurOf), copies = L.filter(v => vRev(v) === VS.rev), pair = API.verPair();
+  const pick = VS.mode === 'rev'
+    ? '<div class="row"><select class="sel" data-vs="a" aria-label="Earlier">' + vopt(curs, VS.a, v => 'Rev ' + (vRev(v) || '–') + ' (' + v.Label + ')') + '</select><span>→</span><select class="sel" data-vs="b" aria-label="Later">' + vopt(curs, VS.b, v => 'Rev ' + (vRev(v) || '–') + ' (' + v.Label + ')') + '</select></div>'
+    : VS.mode === 'copy'
+    ? '<div class="row"><select class="sel" data-vs="rev" aria-label="Revision">' + revs.map(r => '<option value="' + e(r) + '"' + (r === VS.rev ? ' selected' : '') + '>Revision ' + e(r || '–') + ' · ' + L.filter(v => vRev(v) === r).length + ' cop' + (L.filter(v => vRev(v) === r).length === 1 ? 'y' : 'ies') + '</option>').join('') + '</select></div>' +
+      '<div class="row"><select class="sel" data-vs="a" aria-label="Earlier copy">' + vopt(copies, VS.a) + '</select><span>→</span><select class="sel" data-vs="b" aria-label="Later copy">' + vopt(copies, VS.b) + '</select></div>'
+    : '<p class="sample" style="margin:0">Tick two versions in the list below (' + VS.tick.size + ' of 2 ticked).</p>';
+  const cmp = '<div class="vcmp"><div class="row"><b>Compare</b><select class="sel" id="vMode" aria-label="Compare what">' +
+    [['rev', 'Revision vs revision'], ['copy', 'Copies of one revision'], ['tick', 'Any two (tick them)']].map(([k, l]) => '<option value="' + k + '"' + (VS.mode === k ? ' selected' : '') + '>' + l + '</option>').join('') + '</select></div>' + pick +
+    '<div class="row"><button class="btn sm pri" id="vGo"' + (pair ? '' : ' disabled') + '>Compare</button>' +
+    (pair ? '<a class="btn sm" href="' + API.url + '/versions/compare?a=' + pair[0] + '&b=' + pair[1] + '&download=1" title="The same comparison as a JSON file, to give to an AI later (short text pieces only, never the PDF)">Download for AI</a>' : '') +
+    '<span class="sample">' + L.length + ' version' + (L.length === 1 ? '' : 's') + ' · ' + revs.length + ' revision' + (revs.length === 1 ? '' : 's') + '</span></div></div>';
+  const rows = L.map(v => '<div class="vitem' + (v.WithdrawnAtUtc ? ' wd' : '') + '"><div class="vtop"><input type="checkbox" data-vt="' + v.VersionId + '"' + (VS.tick.has(v.VersionId) ? ' checked' : '') + ' aria-label="Tick ' + e(v.Label) + '">' +
+    '<b class="mono">' + e(v.Label) + '</b>' + (v.IsCurrent ? '<span class="pill p-ok">Current</span>' : '') + (v.WithdrawnAtUtc ? '<span class="pill p-mute">Withdrawn</span>' : '') + (v.IdenticalTo ? '<span class="pill p-mute">Identical to ' + e(v.IdenticalTo) + '</span>' : '') +
+    '<span class="vsum" style="margin-left:auto">' + e(fmtRecv(v.AcceptedAtUtc)) + '</span>' + (v.HasPdf ? '<a class="btn sm" href="' + API.url + '/versions/' + v.VersionId + '/pdf" target="_blank" rel="noopener">PDF</a>' : '') + '</div>' +
+    '<div>' + e(v.Summary || '') + (v.ComparedWith && v.Summary && !v.IdenticalTo ? ' <span class="vsum">(from ' + e(v.ComparedWith) + ')</span>' : '') + '</div>' +
+    '<div class="vsum vfile" title="' + e(v.FileName) + '">' + e(v.FileName) + (v.BatchKey ? ' · ' + e(v.BatchKey) : '') + '</div></div>').join('');
+  el.innerHTML = cmp + '<div id="vRes">' + API.verResHTML() + '</div>' +
+    '<div class="rvb"><div class="rvh"><b>Accepted versions</b><span>newest revision first</span></div><div class="vlist">' + rows + '</div></div>';
+};
+API.verResHTML = () => {
+  const R = VS.res; if (!R) return '';
+  if (R.error) return '<p class="sample" style="color:var(--red)">' + esc(R.error) + '</p>';
+  const e = v => esc(v == null ? '' : String(v)), A = R.a || {}, B = R.b || {};
+  const head = '<h4>' + e(A.label) + ' → ' + e(B.label) + '</h4><p style="margin:0">' + (R.identical ? '<span class="pill p-ok">Identical</span> ' : '') + e(R.summary) + '</p>';
+  const F = R.fields || [];
+  const fields = F.length ? '<h4>Values</h4><table class="rpt"><thead><tr><th>Field</th><th>' + e(A.label) + '</th><th>' + e(B.label) + '</th></tr></thead><tbody>' + F.map(f => '<tr><td>' + e(f.field) + '</td><td class="vrem">' + e(f.a) + '</td><td class="vadd">' + e(f.b) + '</td></tr>').join('') + '</tbody></table>' : '';
+  const RV = R.revisions || {}, rr = (x, cls, sign) => '<div class="vline ' + cls + '"><span>' + sign + ' ' + e([x.rev, x.date, x.description, x.by].filter(Boolean).join(' · ')) + '</span></div>';
+  const revs = (RV.added || []).length + (RV.removed || []).length + (RV.changed || []).length ? '<h4>Revision table</h4>' + (RV.added || []).map(x => rr(x, 'vadd', '+')).join('') + (RV.removed || []).map(x => rr(x, 'vrem', '−')).join('') +
+    (RV.changed || []).map(c => '<div class="vline"><span>Rev ' + e(c.rev) + ': ' + e([c.a.date, c.a.description, c.a.by].filter(Boolean).join(' · ')) + ' → ' + e([c.b.date, c.b.description, c.b.by].filter(Boolean).join(' · ')) + '</span></div>').join('') : '';
+  const T = R.text || {}, zones = z => Object.entries(z || {}).map(([k, n]) => k + ' ' + n).join(', ');
+  const tl = (k, list, n, cls, sign) => { if (!n) return ''; const all = VS.all[k], show = all ? list : list.slice(0, 40);
+    return '<h4>Text ' + (k === 'add' ? 'added' : 'removed') + ' · ' + n + (zones(k === 'add' ? T.addedByZone : T.removedByZone) ? ' <span class="sample">(' + e(zones(k === 'add' ? T.addedByZone : T.removedByZone)) + ')</span>' : '') + '</h4>' +
+      show.map(p => '<div class="vline"><span class="' + cls + '">' + sign + ' ' + e(p.text) + '</span><span class="vz">' + e(p.zone) + ' · ' + Math.round(p.xMm) + ', ' + Math.round(p.yMm) + ' mm</span></div>').join('') +
+      (list.length > show.length ? '<button class="btn sm" data-vall="' + k + '" style="margin-top:6px">Show all ' + list.length + '</button>' : n > list.length ? '<p class="sample">First ' + list.length + ' shown; the download has the same.</p>' : ''); };
+  return '<div class="vres">' + head + fields + revs + tl('add', T.added || [], T.addedCount, 'vadd', '+') + tl('rem', T.removed || [], T.removedCount, 'vrem', '−') + '</div>';
+};
+mo.addEventListener('click', async e => {
+  const tb = e.target.closest('[data-rptab]');
+  if (tb) {
+    e.stopPropagation(); const ver = tb.dataset.rptab === 'ver', d = $('#rpdata'), v = $('#rpver'); if (!d || !v) return;
+    d.hidden = ver; v.hidden = !ver; mo.querySelectorAll('[data-rptab]').forEach(b => b.classList.toggle('pri', b === tb));
+    if (ver && (VS.id !== +mo.dataset.rpd || !v.innerHTML)) API.verLoad(+mo.dataset.rpd);
+    return;
+  }
+  const all = e.target.closest('[data-vall]'); if (all) { e.stopPropagation(); VS.all[all.dataset.vall] = true; $('#vRes').innerHTML = API.verResHTML(); return; }
+  if (e.target.closest('#vGo')) {
+    e.stopPropagation(); const pr = API.verPair(); if (!pr) return;
+    $('#vRes').innerHTML = '<p class="sample">Comparing…</p>'; VS.all = {};
+    try { VS.res = await API.req('GET', '/versions/compare?a=' + pr[0] + '&b=' + pr[1]); } catch (err) { VS.res = { error: 'The comparison failed: ' + err.message }; }
+    const r = $('#vRes'); if (r) r.innerHTML = API.verResHTML();
+  }
+});
+mo.addEventListener('change', e => {
+  const t = e.target;
+  if (t.id === 'vMode') { VS.mode = t.value; VS.res = null; if (VS.mode === 'rev') { const r = vRevs(); VS.b = vCurOf(r[0]).VersionId; VS.a = r[1] != null ? vCurOf(r[1]).VersionId : null; } else if (VS.mode === 'copy') { const c = VS.list.filter(v => vRev(v) === VS.rev); VS.b = c[0] && c[0].VersionId; VS.a = c[1] && c[1].VersionId; } API.verPaint(); return; }
+  if (t.dataset && t.dataset.vs) {
+    if (t.dataset.vs === 'rev') { VS.rev = t.value; const c = VS.list.filter(v => vRev(v) === VS.rev); VS.b = c[0] && c[0].VersionId; VS.a = c[1] && c[1].VersionId; }
+    else VS[t.dataset.vs] = +t.value;
+    VS.res = null; API.verPaint(); return;
+  }
+  if (t.dataset && t.dataset.vt) {
+    const id = +t.dataset.vt; if (t.checked) { VS.tick.add(id); if (VS.tick.size > 2) VS.tick.delete([...VS.tick][0]); } else VS.tick.delete(id);
+    if (VS.mode !== 'tick' && VS.tick.size === 2) VS.mode = 'tick';
+    VS.res = null; API.verPaint();
+  }
+});
 /* the sheet popup of the Workspace has no register layout */
 { const _op = openPage; openPage = (...a) => { mo.classList.remove('rp'); return _op(...a); }; }
 /* and closing the popup always drops it, however the sheet popup is opened next. Only when it is there: classList.remove
