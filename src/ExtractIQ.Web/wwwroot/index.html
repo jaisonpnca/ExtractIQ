@@ -1042,19 +1042,39 @@ function extract(page, ctx) {
   page.method = page.quality === 'None' ? 'None' : page.tplId ? 'Template' : 'Pairing';
   const fields = {};
   const defs = page.tplId ? m.t.fields.map(f => ({ ...fieldDefs.find(d => d.name === f.name) || { name: f.name }, ...f })) : fieldDefs;
+  /* each box's own shift first (it follows its label), so a box can stop where its neighbour now starts */
+  const own = new Map();
+  if (page.tplId) for (const fd of defs) {
+    if (!fd.box || fd.mode === 'Table') continue;
+    let dx = m.dx || 0, dy = m.dy || 0, follow;
+    const L = fieldLink(m.t, fd);
+    if (L) { const hit = findLocal(page, L, m.t, dx, dy); if (hit) { follow = [+((hit.ldx - dx) * page.wMm).toFixed(1), +((hit.ldy - dy) * page.hMm).toFixed(1)]; dx = hit.ldx; dy = hit.ldy; } else follow = false; }
+    own.set(fd.name, { dx, dy, follow, bl: mapBox(fd.box, m.t, page, dx, dy) });
+  }
+  /* the far edge of a box (right, bottom) stops at the near edge of the next box when that box moved towards it with its label:
+     a scale "1 : 350" whose box moved 4 mm left is then not read into the Approved By box beside it as well */
+  const EDGE = 0.002;
+  const farEdges = (fd, bg) => {
+    let x1 = bg[2], y1 = bg[3];
+    for (const g of defs) {
+      if (g === fd || !g.box || !own.has(g.name)) continue;
+      const gb = own.get(g.name).bl, ob = fd.box, tb = g.box;
+      if (tb[0] >= ob[2] - EDGE && Math.min(ob[3], tb[3]) - Math.max(ob[1], tb[1]) > 0 && gb[0] < x1) x1 = gb[0];
+      if (tb[1] >= ob[3] - EDGE && Math.min(ob[2], tb[2]) - Math.max(ob[0], tb[0]) > 0 && gb[1] < y1) y1 = gb[1];
+    }
+    return [x1, y1];
+  };
   for (const fd of defs) {
     if (fd.mode === 'Table') { fields[fd.name] = { v: [], src: 'None', conf: 0, box: fd.box || null, patOk: null, req: !!fd.req, mode: 'List' }; continue; }
     let pat = null; try { pat = fd.pattern ? new RegExp(fd.pattern) : null; } catch (e) { }   // a bad pattern is ignored, not fatal
     let r = null, src = null;
     let follow;   // undefined: the box has no label of its own · false: its label was not found nearby · [x, y]: mm it moved with its label beyond the template's shift
     if (page.tplId && fd.box) {
-      let dx = m.dx || 0, dy = m.dy || 0;
-      const L = fieldLink(m.t, fd);
-      if (L) { const hit = findLocal(page, L, m.t, dx, dy); if (hit) { follow = [+((hit.ldx - dx) * page.wMm).toFixed(1), +((hit.ldy - dy) * page.hMm).toFixed(1)]; dx = hit.ldx; dy = hit.ldy; } else follow = false; }
+      const o = own.get(fd.name); follow = o.follow;
       /* the label side (left and top edges) follows the label; the far edges keep the template's shift, as they belong to the next cells.
          So a stretched title block widens the box instead of pushing it into its neighbour. */
-      const bg = mapBox(fd.box, m.t, page, m.dx || 0, m.dy || 0), bl = mapBox(fd.box, m.t, page, dx, dy);
-      let b = [bl[0], bl[1], bg[2], bg[3]];
+      const bg = mapBox(fd.box, m.t, page, m.dx || 0, m.dy || 0), bl = o.bl, fe = farEdges(fd, bg);
+      let b = [bl[0], bl[1], fe[0], fe[1]];
       if (b[2] - b[0] < (bg[2] - bg[0]) * 0.5 || b[3] - b[1] < (bg[3] - bg[1]) * 0.5) b = bl;   // moved too far for that: the whole box goes with its label
       const bt = boxText(page.words, b, fd.mode); if (fd.strip) bt.v = stripLabel(bt.v, fd.syn || fd.name); r = { v: bt.v, box: b }; src = m.score >= 0.8 ? 'Box' : 'BoxS';
       if (isLabelOnly(r.v, fieldDefs)) r = null;   // only the label is inside the box: look for the value by its label instead
@@ -1219,12 +1239,21 @@ S.log.push(['Template PNCA A0 vertical strip v3 ready', 'ExtractIQ', now()]);
 /* ---------- pdf.js for real files ---------- */
 const PDF = window.pdfjsLib || null;
 if (PDF) PDF.GlobalWorkerOptions.workerSrc = 'lib/pdfjs/pdf.worker.min.js';
-const MAX_FILES = 500, POOL = 3;
+/* files are read POOL at a time, each on its own PDF reader thread (one shared thread made them take turns: 40 large sheets took
+   26 s on one thread, 9 s on 3, 5 s on 6). Previews keep their own thread, so opening a sheet is not held up by an upload. */
+const MAX_FILES = 500, POOL = Math.max(2, Math.min(6, (navigator.hardwareConcurrency || 4) - 2));
 let pdfWorker = null;
 const wk = () => { if (!pdfWorker && PDF) { try { pdfWorker = new PDF.PDFWorker({ name: 'xiq' }); } catch (e) { pdfWorker = null; } } return pdfWorker ? { worker: pdfWorker } : {}; };
 /* Files are kept as references only. Each PDF is opened again when a preview is needed, so 500 files do not sit in memory. */
 const fileRefs = new Map(), docCache = new Map(); let docSeq = 0;
 const openDoc = f => f.arrayBuffer().then(b => PDF.getDocument({ data: new Uint8Array(b), ...wk() }).promise);
+const readers = [];
+function takeReader() {
+  let r = readers.find(x => !x.busy);
+  if (!r) { let w = null; try { w = new PDF.PDFWorker({ name: 'xiq-read' + readers.length }); } catch (e) { } r = { w, busy: false }; readers.push(r); }
+  r.busy = true; return r;
+}
+const openForRead = (f, r) => f.arrayBuffer().then(b => PDF.getDocument({ data: new Uint8Array(b), ...(r.w ? { worker: r.w } : wk()) }).promise);
 function getDoc(p) {
   if (docCache.has(p.docKey)) { const d = docCache.get(p.docKey); docCache.delete(p.docKey); docCache.set(p.docKey, d); return d; }
   const f = fileRefs.get(p.docKey); if (!f) return Promise.reject(new Error('The file is no longer available'));
@@ -1322,9 +1351,9 @@ async function readFiles(files) {
 }
 async function readOne(f, bid) {
   const key = 'd' + (++docSeq); fileRefs.set(key, f);
-  let doc = null;
+  let doc = null; const rd = takeReader();
   try {
-    doc = await openDoc(f);
+    doc = await openForRead(f, rd);
     let info = {}, xmp = null; try { const m = await doc.getMetadata(); info = m.info || {}; xmp = m.metadata && m.metadata.getAll ? m.metadata.getAll() : null; } catch (e) { }
     const meta = { file: f.name, path: f._path || f.webkitRelativePath || f.name, size_bytes: f.size, last_modified: f.lastModified ? new Date(f.lastModified).toISOString() : null, pages: doc.numPages, fingerprint: (doc.fingerprints || [])[0] || null, pdf_info: info, xmp };
     for (let n = 1; n <= doc.numPages; n++) {
@@ -1337,7 +1366,7 @@ async function readOne(f, bid) {
       pg.cleanup(); schedWs();
     }
   } catch (e) { UP.failed++; UP.errors.push({ file: f.name, err: String((e && e.message) || e) }); }
-  finally { if (doc) { try { await doc.destroy(); } catch (e) { } } }
+  finally { if (doc) { try { await doc.destroy(); } catch (e) { } } rd.busy = false; }
 }
 
 /* the drawn lines of a page (stroked paths, plus very thin filled strips some CAD exports use for lines).
@@ -2166,8 +2195,8 @@ function repairTemplates() {
     if (!t.active || !t.source || !t.anchors || !t.anchors.length) continue;
     const p = S.pages.find(x => x.file === t.source.file && (x.pageNo || 1) === (t.source.pageNo || 1) && x.words && x.words.length && x.quality !== 'None');
     if (!p) continue;
-    if (!sizeDiffers(t, p) && t.fields.some(f => f.box && f.mode !== 'Table' && !f.lab)) {   // saved before boxes had labels of their own
-      const n = ENG.learnFieldLabels(t, p, S.fieldDefs);
+    if (!t.labsLearned && !sizeDiffers(t, p) && t.fields.some(f => f.box && f.mode !== 'Table' && !f.lab)) {   // saved before boxes had labels of their own (once)
+      const n = ENG.learnFieldLabels(t, p, S.fieldDefs); t.labsLearned = 1;
       if (n) { out.push({ t, labs: n, before: 1, after: 1, r: { moved: [], lost: [] } }); S.log.unshift([`Template #${t.id} ${t.name}: ${n} boxes linked to their labels from ${p.file}`, 'ExtractIQ', now()]); }
     }
     const before = ENG.scoreTemplate(p, t).score || 0; if (before >= 0.8) continue;
@@ -2321,7 +2350,7 @@ function bindDesigner() {
        moved to where it is printed on this page (its cell moves with it), and dropped when this page does not print it.
        So a template copied from another layout with Save as new no longer keeps the other layout's labels. */
     const relearn = relearnAnchors(t, p);
-    const boxLabs = ENG.learnFieldLabels(t, p, S.fieldDefs);   // each box's own label, so the box can follow it on other sheets
+    const boxLabs = ENG.learnFieldLabels(t, p, S.fieldDefs); t.labsLearned = 1;   // each box's own label, so the box can follow it on other sheets
     if (!t.anchors.length || (asNew && !t.anchors.some(a => a.cell))) { const labs = ENG.inBox(p.words, reg).filter(w => syn.has(w.t.toUpperCase().replace(/[:.]$/, ''))); const seen = new Set(); const an = labs.filter(w => !seen.has(w.t) && seen.add(w.t)).slice(0, 6).map(w => ({ t: w.t, b: [w.x0, w.y0, w.x1, w.y1].map(v => +v.toFixed(4)) })); if (an.length) t.anchors = an; }
     const before = new Set(S.pages.filter(x => x.tplId).map(x => x.id));
     if (D.conv && t.id && !asNew) resizeTpl(t, D.conv.wMm, D.conv.hMm);   // back to the template's own sheet size
@@ -3680,6 +3709,7 @@ API.runRescan = async (ps, full, what) => {
   const autoBefore = ps.filter(p => p.status === 'Auto').length;
   // progress card at the top of the workspace (same place as the upload card)
   const R = API.rs = { what, total: ps.length, done: 0, t0: performance.now(), running: true, moved: 0, toTpl: 0, note: '' };
+  let tick = performance.now();
   const fixed = repairTemplates();   // templates whose saved labels do not fit their own source page are learned again first
   schedWs();
   try {
@@ -3692,7 +3722,8 @@ API.runRescan = async (ps, full, what) => {
       p.status = null; p.forceTpl = null; p.revsManual = false; p.revs = null; p.cellRead = 0;
       ENG.extract(p, CTX()); n++; R.done++;
       if ((p.tplId || null) !== was) { R.moved++; if (!was && p.tplId) R.toTpl++; }
-      if (i % 10 === 9) { schedWs(); await new Promise(r => setTimeout(r)); }
+      /* a pause for the screen every 40 ms of work, through a message: timers are slowed to one a second when the window is not in front */
+      if (performance.now() - tick > 40) { schedWs(); await new Promise(r => { const ch = new MessageChannel(); ch.port1.onmessage = () => r(); ch.port2.postMessage(0); }); tick = performance.now(); }
     }
     S.pages.forEach(p => ENG.checks(p, CTX()));   // duplicates and the like depend on the other pages
     if (reopened) { RG.rows = null; RG.gaps = null; }

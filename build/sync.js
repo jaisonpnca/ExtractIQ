@@ -836,6 +836,7 @@ API.runRescan = async (ps, full, what) => {
   const autoBefore = ps.filter(p => p.status === 'Auto').length;
   // progress card at the top of the workspace (same place as the upload card)
   const R = API.rs = { what, total: ps.length, done: 0, t0: performance.now(), running: true, moved: 0, toTpl: 0, note: '' };
+  let tick = performance.now();
   const fixed = repairTemplates();   // templates whose saved labels do not fit their own source page are learned again first
   schedWs();
   try {
@@ -848,7 +849,8 @@ API.runRescan = async (ps, full, what) => {
       p.status = null; p.forceTpl = null; p.revsManual = false; p.revs = null; p.cellRead = 0;
       ENG.extract(p, CTX()); n++; R.done++;
       if ((p.tplId || null) !== was) { R.moved++; if (!was && p.tplId) R.toTpl++; }
-      if (i % 10 === 9) { schedWs(); await new Promise(r => setTimeout(r)); }
+      /* a pause for the screen every 40 ms of work, through a message: timers are slowed to one a second when the window is not in front */
+      if (performance.now() - tick > 40) { schedWs(); await new Promise(r => { const ch = new MessageChannel(); ch.port1.onmessage = () => r(); ch.port2.postMessage(0); }); tick = performance.now(); }
     }
     S.pages.forEach(p => ENG.checks(p, CTX()));   // duplicates and the like depend on the other pages
     if (reopened) { RG.rows = null; RG.gaps = null; }
