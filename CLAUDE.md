@@ -120,7 +120,7 @@ Existing database from before 10 Dec: run db/patch_2026-12-10b_register_all_data
 Set appsettings.json:
 json
 "ConnectionStrings": { "ExtractIQ": "Server=(localdb)\\MSSQLLocalDB;Database=ExtractIQ;Trusted_Connection=True;TrustServerCertificate=True" },
-"Storage": { "Root": "C:\\ExtractIQ\\Storage", "SavePdfs": true }
+"Storage": { "Root": "C:\\ExtractIQ\\Storage", "SavePdfs": false }
 
 SavePdfs is false when the key is absent (the case in the committed file). With it off, a sheet can't be opened after the page is reloaded.
 
@@ -298,6 +298,9 @@ POST	/api/workspace/clear	Clear the workspace (one batch or all)
 GET	/api/rules	Drawing rules
 PUT	/api/rules/{table} · /api/rules/scales	Edit rules
 POST	/api/rules/rerun	Check every page again
+GET	/api/controls	Save PDFs switch and register counts
+PUT	/api/controls/savepdfs	Turn Save PDFs on or off (kept in xiq.Settings, read at start-up; overrides appsettings)
+POST	/api/controls/clear-register	Clear the register database (body {confirm:"CLEAR"}): drawings, issues, versions; accepted sheets reopen
 11. Screens and design
 Screen	Purpose
 Overview	Hours saved (4.5 min per sheet), accuracy, template match, pipeline, activity
@@ -305,7 +308,7 @@ Workspace	Upload, match and review in one place; Clear workspace; hide/show midd
 Register	Saved register with history, gaps and exports
 Search	Term chips, count of pages checked, grouped results with highlights
 Templates	Template cards, designer, export
-Settings	Fields, Drawing rules, Revision table, Search synonyms, Projects, AI, Correct values
+Settings	Fields, Drawing rules, Revision table, Search synonyms, Projects, AI, Correct values, Benchmark, Controls (Save PDFs, Clear register database)
 
 Design: glass style; warm grey background; ink #151515; accent Sobha gold #b48a3c; ok #2f7d4f, warn #a2600d, error #b42318; headings Red Hat Display, text Inter, drawing numbers JetBrains Mono; active item is a black pill; every value shown in full; collapsible sidebar.
 
@@ -315,7 +318,7 @@ The priority order below is a proposal, to be confirmed by the owner.
 
 12.1 Before submission (by 17 Dec)
 P	Task	Done when
-1	Turn on SavePdfs for the demo	A sheet opens after reload
+1	Keep SavePdfs off: PDFs are not stored (decided 16 Dec)	Done
 2	Save correct values, synonyms and benchmark runs to the database (new tables, API, patch script)	They survive a reload
 3	Measure: 100 PDFs, manual vs ACC vs ExtractIQ; replace placeholder figures	Overview shows measured numbers
 4	AI search, if an approved AI and API key are available (section 12.2)	Cited answer; works with AI off

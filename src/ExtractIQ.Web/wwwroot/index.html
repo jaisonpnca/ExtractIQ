@@ -399,7 +399,7 @@ body.still .blob{animation-play-state:paused}
 
 /* ===== combined workspace ===== */
 .uhead2{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:10px 22px;align-items:center;margin:0 0 12px}
-.uh-t h1{font-size:30px}.brandh span{color:#d4a017}.uh-t p{margin:2px 0 0;color:var(--mute);font-size:12.5px}
+.uh-t h1{font-size:30px}.brandh span{color:#d4a017}.ctp{max-width:720px;margin-bottom:14px}.ctp h3{margin:0 0 4px;font-size:15px}.ctp p{margin:0}.ctr{display:flex;gap:24px;align-items:flex-start;justify-content:space-between}.ctd{border-color:rgba(180,35,24,.28)}.btn.dng{border-color:var(--red);color:var(--red)}.btn.dng:not(:disabled):hover{background:var(--red);color:#fff}.btn.dng:disabled{opacity:.45;cursor:not-allowed}.sw{display:flex;align-items:center;gap:10px;cursor:pointer;font-weight:600;flex:none}.sw input{position:absolute;opacity:0}.sw i{width:42px;height:24px;border-radius:12px;background:#c9c5bc;position:relative;transition:background .2s}.sw i::after{content:"";position:absolute;top:3px;left:3px;width:18px;height:18px;border-radius:50%;background:#fff;transition:transform .2s;box-shadow:0 1px 3px rgba(0,0,0,.3)}.sw input:checked+i{background:#2f7d4f}.sw input:checked+i::after{transform:translateX(18px)}.sw input:focus-visible+i{outline:2px solid #b48a3c;outline-offset:2px}.uh-t p{margin:2px 0 0;color:var(--mute);font-size:12.5px}
 .uh-s .upst{margin:0;padding:9px 14px;gap:6px;border-radius:16px}.uh-s .upst .bar{height:4px}.uh-s a{color:var(--goldd);font-weight:600}
 .uh-b{justify-content:flex-end}
 .ws{height:calc(100vh - 110px);grid-template-columns:290px minmax(0,1fr) 410px}
@@ -2736,7 +2736,7 @@ V.templates = () => { const TG = tplGroups(), ord = S.templates.map((t, i) => [t
   <div class="tc">${ord.map(t => { const n = S.pages.filter(p => p.tplId === t.id).length, G = TG.map.get(t.id); return `<div class="tcard${G ? ' tg' : ''}"${G ? ` style="--tg:${G.c}"` : ''}>${G ? `<span class="tgb" title="Group ${G.letter}: ${G.n} similar templates. ${esc(G.why)}">${G.tag} · ${esc(G.why)}</span>` : ''}${miniSVG(t)}<div class="b"><h3><span class="tno" title="Template number">#${t.id}</span> ${esc(t.name)}</h3><span class="sample">v${t.ver} · ${ENG.isoSize(t.wMm, t.hMm)} ${t.wMm}×${t.hMm} mm · ${t.fields.length} fields · ${n} pages matched</span><span class="sample">${esc(t.fields.map(f => f.name).join(' · '))}</span><span class="sample src ${srcFile(t) ? 'ok' : ''}">${srcFile(t) ? 'Source PDF: ' + esc(t.source.file) + (t.source.pageNo > 1 ? ' · page ' + t.source.pageNo : '') : t.source ? 'Source PDF: ' + esc(t.source.file) + ' · not stored' : 'No source PDF: open it on a sheet and save to attach one'}</span><div class="row" style="margin-top:6px"><button class="btn sm" data-edit="${t.id}">Edit</button><button class="btn sm" data-dup="${t.id}">Duplicate</button><button class="btn sm" data-exp="${t.id}">Export</button><button class="btn sm" data-act="${t.id}">${t.active ? 'Disable' : 'Enable'}</button><button class="btn sm" data-tdel="${t.id}" style="color:var(--red)">Delete</button></div></div></div>`; }).join('')}<button class="tcard new" id="newT2"><span><b>+</b>New template from a page</span></button></div></div>`; };
 let ST = 'fields';
 V.settings = () => `<div class="wrap"><div class="vh"><div><h1>Settings</h1><p>${esc(S.ws)} · local server · files and data stay on this server · developed and owned by Jaison Pallivilayil Raju</p></div></div>
-  <div class="tabs">${[['fields', 'Fields'], ['rules', 'Drawing rules'], ['revs', 'Revision table'], ['synonyms', 'Search synonyms'], ['projects', 'Projects'], ['ai', 'AI'], ['truth', 'Correct values'], ['bench', 'Benchmark']].map(([k, l]) => `<a href="#settings" data-tab="${k}" class="${ST === k ? 'on' : ''}">${l}</a>`).join('')}</div>
+  <div class="tabs">${[['fields', 'Fields'], ['rules', 'Drawing rules'], ['revs', 'Revision table'], ['synonyms', 'Search synonyms'], ['projects', 'Projects'], ['ai', 'AI'], ['truth', 'Correct values'], ['bench', 'Benchmark'], ['controls', 'Controls']].map(([k, l]) => `<a href="#settings" data-tab="${k}" class="${ST === k ? 'on' : ''}">${l}</a>`).join('')}</div>
   ${ST === 'fields' ? `<p class="sub">Fields are shared by all templates. <b>Labels</b> are the words printed next to a value on the sheet. Type a label and press Enter to add it, × removes it. Labels are tried in order, ignore capitals, and are saved straight away.</p><div class="panel" style="padding:6px 10px"><div class="tw set"><table class="fdt"><thead><tr><th>Field</th><th>Lines</th><th>Type</th><th>Pattern check</th><th style="min-width:340px">Labels on the sheet</th><th>Required</th><th>Project no.</th><th></th></tr></thead><tbody>${S.fieldDefs.map((f, i) => `<tr><td><b>${esc(f.name)}</b></td><td><select data-fm="${i}">${['Join', 'Lines', 'List', 'Table'].map(m => `<option ${f.mode === m ? 'selected' : ''}>${m}</option>`).join('')}</select></td><td>${esc(f.type)}</td><td><input data-fp="${i}" value="${esc(f.pattern || '')}" class="mono" placeholder="optional regular expression"></td><td>${labelChips(i)}</td><td><input type="checkbox" data-freq="${i}" ${f.req ? 'checked' : ''} aria-label="${esc(f.name)} required"></td><td><input type="checkbox" data-fproj="${i}" ${f.proj ? 'checked' : ''} aria-label="${esc(f.name)} gives the project number"></td><td><button class="ic" data-frm="${i}" aria-label="Remove field ${esc(f.name)}" title="Remove this field">✕</button></td></tr>`).join('')}
     <tr class="fadd"><td><input id="nfName" placeholder="New field, e.g. Sheet Size"></td><td><select id="nfMode">${['Join', 'Lines', 'List'].map(m => `<option>${m}</option>`).join('')}</select></td><td><select id="nfType">${['Text', 'Code', 'Date', 'Number'].map(m => `<option>${m}</option>`).join('')}</select></td><td><input id="nfPat" class="mono" placeholder="optional"></td><td><input id="nfSyn" placeholder="Labels, separated by | e.g. SHEET|SHEET SIZE"></td><td><input type="checkbox" id="nfReq"></td><td></td><td><button class="btn sm pri" id="nfAdd">Add field</button></td></tr></tbody></table></div></div>`
   : ST === 'projects' ? `<p class="sub">Provisioned only: each page keeps the project number read from its drawing number. Matching to the projects table comes later.</p><div class="panel" style="padding:6px 10px"><div class="tw"><table><thead><tr><th>Number</th><th>Name</th><th class="n">Pages</th></tr></thead><tbody>${S.projects.map(p => `<tr><td class="mono">${esc(p.num)}</td><td>${esc(p.name)}</td><td class="n">${S.pages.filter(x => x.projId === p.id).length}</td></tr>`).join('')}</tbody></table></div></div>`
@@ -2747,6 +2747,7 @@ V.settings = () => `<div class="wrap"><div class="vh"><div><h1>Settings</h1><p>$
     <label>Rev column header words<input data-rvc="rev" value="${esc(S.revCfg.rev)}"></label><label>Description column header words<input data-rvc="desc" value="${esc(S.revCfg.desc)}"></label><label>Date column header words<input data-rvc="date" value="${esc(S.revCfg.date)}"></label><label>By column header words<input data-rvc="by" value="${esc(S.revCfg.by)}"></label><small class="sample">Separate words with |. The first word of each entry is matched.</small>
     <div class="row"><button class="btn pri" id="rvApply">Read all pages again</button><span class="sample">${S.pages.filter(p => p.revs && p.revs.rows.length).length} of ${S.pages.length} pages have a revision table · edited tables are kept</span></div></div>`
   : ST === 'rules' ? API.rulesHTML()
+  : ST === 'controls' ? API.controlsHTML()
   : ST === 'ai' ? `<div class="panel" style="max-width:620px"><h3 style="margin:0 0 6px">AI comes in phase 2</h3><p class="sample" style="margin:0">The connection to an AI model (local or company-approved) will be added next. Until then everything runs on rules, and nothing leaves this server.</p></div>`
   : (ST === 'bench' ? API.benchHTML() : API.truthHTML())}</div>`;
 
@@ -3856,6 +3857,41 @@ API.clearWorkspace = async () => {
     toast('Not cleared: ' + e.message);
   } finally { API.busy = false; }
 };
+
+/* Settings > Controls: Save PDFs switch (kept on the server, off by default) and Clear register database (type CLEAR to confirm). */
+API.ct = null;
+API.controlsHTML = () => { setTimeout(API.paintControls); return '<div id="ctBody"><p class="sample">Loading…</p></div>'; };
+API.paintControls = async () => {
+  const el = $('#ctBody'); if (!el) return;
+  if (!API.on) { el.innerHTML = '<p class="sample">The local server is not connected, so the controls are not available.</p>'; return; }
+  try { API.ct = await API.req('GET', '/controls'); } catch (e) { el.innerHTML = `<p class="sample" style="color:var(--red)">Could not load the controls: ${esc(e.message)}</p>`; return; }
+  if (!$('#ctBody')) return;
+  const c = API.ct;
+  el.innerHTML = `<div class="panel ctp"><div class="ctr"><div><h3>Save PDFs</h3><p class="sample">Keep a copy of every uploaded PDF on this computer (<span class="mono">${esc(c.storage)}</span>), so a sheet can show its drawing after the page is reloaded. Off: only the extracted data is kept. Applies to files uploaded from now on.</p></div>
+    <label class="sw"><input type="checkbox" id="ctSave" ${c.savePdfs ? 'checked' : ''}><i></i><span>${c.savePdfs ? 'On' : 'Off'}</span></label></div></div>
+  <div class="panel ctp ctd"><div class="ctr"><div><h3>Clear register database</h3><p class="sample">Deletes every drawing in the register, all its revision history and all accepted versions (${c.drawings} drawings, ${c.versions} versions). Accepted sheets in the workspace go back to Needs review. Templates, fields, drawing rules and settings are kept. This cannot be undone.</p></div></div>
+    <div class="row" style="margin-top:10px"><input id="ctWord" placeholder="Type CLEAR to confirm" autocomplete="off" style="width:210px"><button class="btn dng" id="ctClear" disabled>Clear register database</button></div></div>`;
+};
+document.addEventListener('change', async e => {
+  if (e.target.id !== 'ctSave') return;
+  const on = e.target.checked; e.target.disabled = true;
+  try { await API.req('PUT', '/controls/savepdfs', { on }); toast(on ? 'Save PDFs is on: new uploads are kept on this computer' : 'Save PDFs is off: PDFs are not kept'); }
+  catch (x) { e.target.checked = !on; toast('Not changed: ' + x.message); }
+  e.target.disabled = false; const s = e.target.parentElement.querySelector('span'); if (s) s.textContent = e.target.checked ? 'On' : 'Off';
+});
+document.addEventListener('input', e => { if (e.target.id === 'ctWord') { const b = $('#ctClear'); if (b) b.disabled = e.target.value.trim() !== 'CLEAR'; } });
+document.addEventListener('click', async e => {
+  const b = e.target.closest('#ctClear'); if (!b || b.disabled) return;
+  e.preventDefault(); e.stopPropagation();
+  if (UP.running || API.rescanning) { toast('Wait for the upload or rescan to finish first'); return; }
+  b.disabled = true; b.textContent = 'Clearing…';
+  try {
+    for (let k = 0; k < 20 && API.pending(); k++) { await API.flush(); await new Promise(r => setTimeout(r, 150)); }
+    const r = await API.req('POST', '/controls/clear-register', { confirm: $('#ctWord').value.trim() });
+    toast(`Register cleared: ${r.drawings} drawings and ${r.versions} versions removed`);
+    setTimeout(() => location.reload(), 900);
+  } catch (x) { b.textContent = 'Clear register database'; b.disabled = false; toast('Not cleared: ' + x.message); }
+}, true);
 
 /* Remove one file from the workspace (the × on a page in the list, or More > Remove this file). Every page of that file goes:
    pages not accepted are deleted, accepted pages stay in the register with all their data and are only hidden here.

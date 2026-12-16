@@ -7,8 +7,8 @@ public sealed class StorageService
 {
     public string Root { get; }
 
-    /// <summary>Keep a copy of every uploaded PDF in the storage folder? Off for now (Storage:SavePdfs): the register keeps the file name and path only.</summary>
-    public bool SavePdfs { get; }
+    /// <summary>Keep a copy of every uploaded PDF in the storage folder? Off by default. Start value from Storage:SavePdfs, then the switch in Settings > Controls (saved in xiq.Settings) takes over. Off: the register keeps the file name and path only.</summary>
+    public bool SavePdfs { get; set; }
 
     public StorageService(IConfiguration cfg, IWebHostEnvironment env)
     {

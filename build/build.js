@@ -66,8 +66,8 @@ rep('<div id="wflags">${flagsHTML(p)}</div>', '<div id="wflags">${flagsHTML(p)}<
 
 // settings: drawing rules tab; AI comes in phase 2; projects are provisioned only
 rep("[['fields', 'Fields'], ['projects', 'Projects'], ['synonyms', 'Search synonyms'], ['revs', 'Revision table'], ['ai', 'AI'], ['truth', 'Correct values']]",
-  "[['fields', 'Fields'], ['rules', 'Drawing rules'], ['revs', 'Revision table'], ['synonyms', 'Search synonyms'], ['projects', 'Projects'], ['ai', 'AI'], ['truth', 'Correct values'], ['bench', 'Benchmark']]");
-rep("  : ST === 'ai' ? `", "  : ST === 'rules' ? API.rulesHTML()\n  : ST === 'ai' ? `");
+  "[['fields', 'Fields'], ['rules', 'Drawing rules'], ['revs', 'Revision table'], ['synonyms', 'Search synonyms'], ['projects', 'Projects'], ['ai', 'AI'], ['truth', 'Correct values'], ['bench', 'Benchmark'], ['controls', 'Controls']]");
+rep("  : ST === 'ai' ? `", "  : ST === 'rules' ? API.rulesHTML()\n  : ST === 'controls' ? API.controlsHTML()\n  : ST === 'ai' ? `");
 rep('<div class="row" style="margin-bottom:12px"><button class="btn pri" id="impCde">Import projects from CDE</button><span class="sample">Reads dbo.HubProjects (number and name) from the shared database</span></div>',
   '<p class="sub">Provisioned only: each page keeps the project number read from its drawing number. Matching to the projects table comes later.</p>');
 {

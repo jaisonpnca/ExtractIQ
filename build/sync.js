@@ -935,6 +935,41 @@ API.clearWorkspace = async () => {
   } finally { API.busy = false; }
 };
 
+/* Settings > Controls: Save PDFs switch (kept on the server, off by default) and Clear register database (type CLEAR to confirm). */
+API.ct = null;
+API.controlsHTML = () => { setTimeout(API.paintControls); return '<div id="ctBody"><p class="sample">Loading…</p></div>'; };
+API.paintControls = async () => {
+  const el = $('#ctBody'); if (!el) return;
+  if (!API.on) { el.innerHTML = '<p class="sample">The local server is not connected, so the controls are not available.</p>'; return; }
+  try { API.ct = await API.req('GET', '/controls'); } catch (e) { el.innerHTML = `<p class="sample" style="color:var(--red)">Could not load the controls: ${esc(e.message)}</p>`; return; }
+  if (!$('#ctBody')) return;
+  const c = API.ct;
+  el.innerHTML = `<div class="panel ctp"><div class="ctr"><div><h3>Save PDFs</h3><p class="sample">Keep a copy of every uploaded PDF on this computer (<span class="mono">${esc(c.storage)}</span>), so a sheet can show its drawing after the page is reloaded. Off: only the extracted data is kept. Applies to files uploaded from now on.</p></div>
+    <label class="sw"><input type="checkbox" id="ctSave" ${c.savePdfs ? 'checked' : ''}><i></i><span>${c.savePdfs ? 'On' : 'Off'}</span></label></div></div>
+  <div class="panel ctp ctd"><div class="ctr"><div><h3>Clear register database</h3><p class="sample">Deletes every drawing in the register, all its revision history and all accepted versions (${c.drawings} drawings, ${c.versions} versions). Accepted sheets in the workspace go back to Needs review. Templates, fields, drawing rules and settings are kept. This cannot be undone.</p></div></div>
+    <div class="row" style="margin-top:10px"><input id="ctWord" placeholder="Type CLEAR to confirm" autocomplete="off" style="width:210px"><button class="btn dng" id="ctClear" disabled>Clear register database</button></div></div>`;
+};
+document.addEventListener('change', async e => {
+  if (e.target.id !== 'ctSave') return;
+  const on = e.target.checked; e.target.disabled = true;
+  try { await API.req('PUT', '/controls/savepdfs', { on }); toast(on ? 'Save PDFs is on: new uploads are kept on this computer' : 'Save PDFs is off: PDFs are not kept'); }
+  catch (x) { e.target.checked = !on; toast('Not changed: ' + x.message); }
+  e.target.disabled = false; const s = e.target.parentElement.querySelector('span'); if (s) s.textContent = e.target.checked ? 'On' : 'Off';
+});
+document.addEventListener('input', e => { if (e.target.id === 'ctWord') { const b = $('#ctClear'); if (b) b.disabled = e.target.value.trim() !== 'CLEAR'; } });
+document.addEventListener('click', async e => {
+  const b = e.target.closest('#ctClear'); if (!b || b.disabled) return;
+  e.preventDefault(); e.stopPropagation();
+  if (UP.running || API.rescanning) { toast('Wait for the upload or rescan to finish first'); return; }
+  b.disabled = true; b.textContent = 'Clearing…';
+  try {
+    for (let k = 0; k < 20 && API.pending(); k++) { await API.flush(); await new Promise(r => setTimeout(r, 150)); }
+    const r = await API.req('POST', '/controls/clear-register', { confirm: $('#ctWord').value.trim() });
+    toast(`Register cleared: ${r.drawings} drawings and ${r.versions} versions removed`);
+    setTimeout(() => location.reload(), 900);
+  } catch (x) { b.textContent = 'Clear register database'; b.disabled = false; toast('Not cleared: ' + x.message); }
+}, true);
+
 /* Remove one file from the workspace (the × on a page in the list, or More > Remove this file). Every page of that file goes:
    pages not accepted are deleted, accepted pages stay in the register with all their data and are only hidden here.
    The same file can be dropped again afterwards. */

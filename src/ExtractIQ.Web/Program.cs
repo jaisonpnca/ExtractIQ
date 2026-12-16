@@ -71,9 +71,11 @@ app.MapPagesApi();
 app.MapRegisterApi();
 app.MapVersionsApi();
 app.MapWorkspaceApi();
+app.MapControlsApi();
 app.MapRulesApi();
 app.MapMeasureApi();
 
+await ControlsApi.LoadAsync(app.Services.GetRequiredService<Db>(), app.Services.GetRequiredService<StorageService>());   // the Controls switch saved in the database
 app.Logger.LogInformation("ExtractIQ storage folder: {Root}", app.Services.GetRequiredService<StorageService>().Root);
 // open the app in the browser when it starts (Development only), so the Visual Studio start button and `dotnet run` both open it.
 // Switch off with "OpenBrowser": false in appsettings.json.
