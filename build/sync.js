@@ -935,6 +935,49 @@ API.clearWorkspace = async () => {
   } finally { API.busy = false; }
 };
 
+/* Remove one file from the workspace (the × on a page in the list, or More > Remove this file). Every page of that file goes:
+   pages not accepted are deleted, accepted pages stay in the register with all their data and are only hidden here.
+   The same file can be dropped again afterwards. */
+API.removeFile = async id => {
+  const p0 = S.pages.find(p => p.id === id); if (!p0) return;
+  if (UP.running) { toast('Wait for the upload to finish first'); return; }
+  if (API.rescanning) { toast('Wait for the rescan to finish first'); return; }
+  const ps = p0.docKey ? S.pages.filter(p => p.docKey === p0.docKey && p.batch === p0.batch) : [p0];
+  const pl = k => `${k} page${k === 1 ? '' : 's'}`;
+  // no confirmation: the toast below says what happened (pages not accepted are deleted, accepted ones stay in the register)
+  if (API.on) {
+    for (let k = 0; k < 20 && API.pending(); k++) { await API.flush(); await new Promise(r => setTimeout(r, 150)); }
+    if (API.pending()) { toast('Pages are still being saved. Try again in a moment.'); return; }
+  }
+  for (let k = 0; API.busy && k < 600; k++) await new Promise(r => setTimeout(r, 100));
+  if (API.busy) { toast('A save is still running. Try again in a moment.'); return; }
+  API.busy = true;
+  try {
+    let res = null;
+    if (API.on) { API.show('saving', 'Removing…'); res = await API.req('POST', '/workspace/remove', { pageKeys: ps.map(p => p.id) }); }
+    const list = wsPages(), at = list.findIndex(p => p.id === id), gone = new Set(ps.map(p => p.id));
+    const next = list.slice(at + 1).find(p => !gone.has(p.id)) || list.slice(0, Math.max(0, at)).reverse().find(p => !gone.has(p.id));
+    for (let i = S.pages.length - 1; i >= 0; i--) if (gone.has(S.pages[i].id)) S.pages.splice(i, 1);
+    PIX.n = -1;
+    ps.forEach(p => { API.sent.delete(p.id); API.full.delete(p.id); API.linesSent.delete(p.id); API.failed.delete(p.id); });
+    if (p0.docKey && !S.pages.some(p => p.docKey === p0.docKey)) { fileRefs.delete(p0.docKey); docCache.delete(p0.docKey); }
+    if (gone.has(WS.sel)) { WS.sel = next ? next.id : null; WS.shownSel = null; }
+    RG.rows = null; RG.gaps = null;
+    const kept = res ? res.kept : 0;
+    S.log.unshift([`Removed ${p0.file} from the workspace${kept ? ` (${pl(kept)} stay in the register)` : ''}`, 'You', now()]);
+    if (API.on) API.show('ok');
+    render();
+    toast(`Removed ${p0.file}${kept ? ` · ${pl(kept)} kept in the register` : ''}`);
+  } catch (e) { API.show('err', 'Not removed: ' + e.message); toast('Not removed: ' + e.message); }
+  finally { API.busy = false; }
+};
+/* the × sits inside the page's own button, so it is caught first; the More menu closes on a click outside it or on one of its items */
+document.addEventListener('click', e => {
+  const x = e.target.closest('[data-wx]');
+  if (x) { e.preventDefault(); e.stopPropagation(); const m = x.closest('details.wmore'); if (m) m.open = false; API.removeFile(+x.dataset.wx); return; }
+  document.querySelectorAll('details.wmore[open]').forEach(d => { if (!d.contains(e.target) || e.target.closest('.wmenu .btn')) d.open = false; });
+}, true);
+
 /* Rescan: read the pages of the batch shown (or of every batch) again from their stored words, with the current templates,
    fields and rules. The user picks whether accepted pages are left as they are or read again too. A rescanned accepted page
    is no longer accepted, so it leaves the register until it is accepted again. Hand edits and hand-picked templates are reset. */

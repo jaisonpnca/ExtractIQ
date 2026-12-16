@@ -17,6 +17,9 @@ public static class WorkspaceApi
     /// <summary>Batch = the BatchKey to clear (for example "B-0195"); null or empty clears every batch.</summary>
     public sealed record ClearRequest(string? Batch);
 
+    /// <summary>PageKeys = the pages of one file to take out of the workspace.</summary>
+    public sealed record RemoveRequest(List<int>? PageKeys);
+
     public sealed record Removed(int Pages, int Drawings, List<string> StoragePaths);
 
     /// <summary>Removed = pages deleted; Kept = pages in the register, hidden from the workspace.</summary>
@@ -41,6 +44,57 @@ public static class WorkspaceApi
             var files = DeleteFiles(st, cleared.StoragePaths, log);
             return Results.Ok(new { scope = batch ?? "all", removed = cleared.Removed, kept = cleared.Kept, files });
         });
+
+        // one file out of the workspace: the same rules as a clear, for the given pages only
+        api.MapPost("/remove", async (RemoveRequest? req, Db db, StorageService st, ILogger<StorageService> log, CancellationToken ct) =>
+        {
+            var keys = (req?.PageKeys ?? []).Distinct().ToList();
+            if (keys.Count == 0) return Results.BadRequest(new { error = "No pages were given." });
+
+            Cleared cleared;
+            await using (var c = await db.OpenAsync(ct))
+            await using (var tx = (SqlTransaction)await c.BeginTransactionAsync(ct))
+            {
+                cleared = await RemovePagesAsync(c, tx, keys);
+                await tx.CommitAsync(ct);
+            }
+
+            var files = DeleteFiles(st, cleared.StoragePaths, log);
+            return Results.Ok(new { removed = cleared.Removed, kept = cleared.Kept, files });
+        });
+    }
+
+    /// <summary>
+    /// Takes the given pages out of the workspace. Pages in the register are hidden, not deleted; the others are deleted, and a
+    /// document left without pages goes with them. The batch stays. Run inside the caller's transaction.
+    /// </summary>
+    public static async Task<Cleared> RemovePagesAsync(SqlConnection c, SqlTransaction tx, IReadOnlyCollection<int> pageKeys)
+    {
+        await Db.LockRemovesAsync(c, tx);   // not at the same time as a replace or a clear
+        using var m = await c.QueryMultipleAsync(@"
+DECLARE @P TABLE (PageId int PRIMARY KEY, DocumentId int NOT NULL, InRegister bit NOT NULL);
+INSERT @P
+SELECT p.PageId, p.DocumentId, CASE WHEN EXISTS (SELECT 1 FROM xiq.DrawingIssues di WHERE di.PageId = p.PageId) THEN 1 ELSE 0 END
+FROM xiq.Pages p
+WHERE p.WorkspaceClearedUtc IS NULL AND p.PageKey IN (SELECT TRY_CAST(value AS int) FROM STRING_SPLIT(@Keys, ','));
+
+UPDATE p SET WorkspaceClearedUtc = SYSUTCDATETIME() FROM xiq.Pages p JOIN @P x ON x.PageId = p.PageId WHERE x.InRegister = 1;
+DELETE p FROM xiq.Pages p JOIN @P x ON x.PageId = p.PageId WHERE x.InRegister = 0;
+
+DECLARE @Gone TABLE (StoragePath nvarchar(800) NULL);
+DELETE d OUTPUT deleted.StoragePath INTO @Gone
+FROM xiq.Documents d
+WHERE d.DocumentId IN (SELECT DocumentId FROM @P) AND NOT EXISTS (SELECT 1 FROM xiq.Pages p WHERE p.DocumentId = d.DocumentId);
+
+DECLARE @Removed int = (SELECT COUNT(*) FROM @P WHERE InRegister = 0), @Kept int = (SELECT COUNT(*) FROM @P WHERE InRegister = 1);
+INSERT xiq.AuditLog (Action, Entity, EntityId, AfterJson)
+VALUES (N'RemoveFromWorkspace', N'Document', ISNULL((SELECT TOP 1 DocumentId FROM @P), 0), CONCAT(@Removed, N' removed, ', @Kept, N' kept in the register'));
+
+SELECT @Removed AS Removed, @Kept AS Kept;
+SELECT StoragePath FROM @Gone WHERE StoragePath IS NOT NULL;", new { Keys = string.Join(',', pageKeys) }, tx);
+        var n = await m.ReadFirstAsync<(int Removed, int Kept)>();
+        var paths = (await m.ReadAsync<string>()).ToList();
+        return new Cleared(n.Removed, n.Kept, await UnusedAsync(c, tx, paths));
     }
 
     /// <summary>

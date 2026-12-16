@@ -334,7 +334,7 @@ mark{background:rgba(214,179,110,.35);color:inherit;border-radius:4px;padding:0 
 .wdb{overflow:auto;flex:1;padding:18px}
 .wdh{display:flex;justify-content:space-between;gap:10px;align-items:flex-start}
 .wdh h3{font:500 15px "JetBrains Mono",monospace;overflow-wrap:anywhere;margin:3px 0}
-.wact{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:14px 0 6px}.wact .btn{justify-content:center}
+.wact{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:14px 0 6px}.wact .btn{justify-content:center}.wact2{grid-template-columns:1fr auto}.wmore{position:relative}.wmore>summary{list-style:none;cursor:pointer;height:100%}.wmore>summary::-webkit-details-marker{display:none}.wmenu{position:absolute;right:0;top:calc(100% + 6px);z-index:40;min-width:230px;display:grid;gap:2px;padding:6px;border-radius:16px;background:#fff;border:1px solid rgba(0,0,0,.08);box-shadow:0 18px 40px rgba(0,0,0,.16)}.wmenu .btn{justify-content:flex-start;width:100%;border-color:transparent;background:none;box-shadow:none;border-radius:10px}.wmenu .btn:hover{background:rgba(0,0,0,.05)}.wmenu .wrm{color:var(--red)}.wmk{width:100%;justify-content:center;margin:10px 0 6px}.wr{position:relative}.wr .wx{position:absolute;top:6px;right:6px;width:22px;height:22px;display:grid;place-items:center;border-radius:50%;font-size:16px;line-height:1;color:var(--mute);opacity:0;transition:opacity .15s,background .15s}.wr:hover .wx,.wr.on .wx,.wr:focus-within .wx{opacity:1}.wr .wx:hover{background:var(--reds);color:var(--red)}.wr.on .wx{color:#c9c9c9}.wr.on .wx:hover{background:rgba(255,255,255,.16);color:#fff}.wr b{padding-right:22px}
 .wfoot{display:flex;gap:8px;padding:10px 14px;border-top:1px solid var(--line);align-items:center}.wfoot .kh{margin:0;flex:1}
 .empty-ws{display:grid;place-items:center;height:100%;min-height:200px;color:var(--mute);text-align:center;padding:30px}
 .rendering.mini{inset:auto;left:12px;top:12px;background:rgba(255,255,255,.9);padding:4px 12px;border-radius:999px;font-size:12px}
@@ -398,7 +398,7 @@ body.still .blob{animation-play-state:paused}
 
 /* ===== combined workspace ===== */
 .uhead2{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:10px 22px;align-items:center;margin:0 0 12px}
-.uh-t h1{font-size:30px}.uh-t p{margin:2px 0 0;color:var(--mute);font-size:12.5px}
+.uh-t h1{font-size:30px}.brandh span{color:#d4a017}.uh-t p{margin:2px 0 0;color:var(--mute);font-size:12.5px}
 .uh-s .upst{margin:0;padding:9px 14px;gap:6px;border-radius:16px}.uh-s .upst .bar{height:4px}.uh-s a{color:var(--goldd);font-weight:600}
 .uh-b{justify-content:flex-end}
 .ws{height:calc(100vh - 110px);grid-template-columns:290px minmax(0,1fr) 410px}
@@ -1718,7 +1718,7 @@ function attention(p) {
 const flagsHTML = p => { const A = attention(p); if (!A.items.length) return A.sev === 'ok' && p.status !== 'Verified' ? '<div class="chk ok"><b>Nothing to check</b><span>All values were read with good confidence and every check passed.</span></div>' : ''; return `<div class="chk"><div class="chh">What to check</div>${A.items.map(i => `<div class="chi ${i.sev}"><b>${esc(i.note)}</b><span>${esc(i.detail || '')}</span></div>`).join('')}</div>`; };
 
 V.upload = () => {
-  return `<div class="wrap full"><div class="uhead2"><div class="uh-t"><h1>Workspace</h1><p>Upload, match and review in one place</p></div><div id="upst" class="uh-s"></div>
+  return `<div class="wrap full"><div class="uhead2"><div class="uh-t"><h1 class="brandh">Extract<span>IQ</span></h1><p>Upload, match and review in one place</p></div><div id="upst" class="uh-s"></div>
   <div class="row uh-b"><span class="sample">Drop up to ${MAX_FILES} PDFs anywhere${PDF ? '' : ' · <b style="color:var(--red)">PDF reader did not load</b>'}</span><span class="btn pri sm" id="pickF">Choose files</span><span class="btn sm" id="pickD">Choose folder</span></div></div>
   <input type="file" id="fi" accept=".pdf,application/pdf" multiple hidden><input type="file" id="fd" webkitdirectory multiple hidden>
   <div class="ws" id="ws">
@@ -1754,7 +1754,7 @@ function paintChips() {
 const rowDot = p => p.status === 'Verified' ? 'var(--ok)' : p.quality === 'None' ? 'var(--red)' : confCol(p.minConf);
 function itemHTML(p) {
   const A = attention(p), pct = p.quality === 'None' ? '—' : Math.round(p.minConf * 100) + '%';
-  return `<button class="wr ${p.id === WS.sel ? 'on' : ''} ${p.status === 'Verified' ? 'ok' : p.status === 'Auto' ? 'au' : ''} at-${A.sev}" data-wi="${p.id}" title="${esc(p.file)}"><b>${esc(val(p, 'Drawing Number') || p.file)}</b><span class="tl">${esc(String(val(p, 'Title') || p.file))}</span><span class="nt"><span class="pc" title="Extraction confidence: the lowest of the required fields">${pct}</span><span class="atn">${esc(A.note)}</span>${p.pages > 1 ? `<span class="pg2">p${p.pageNo}/${p.pages}</span>` : ''}</span></button>`;
+  return `<button class="wr ${p.id === WS.sel ? 'on' : ''} ${p.status === 'Verified' ? 'ok' : p.status === 'Auto' ? 'au' : ''} at-${A.sev}" data-wi="${p.id}" title="${esc(p.file)}"><b>${esc(val(p, 'Drawing Number') || p.file)}</b><span class="tl">${esc(String(val(p, 'Title') || p.file))}</span><span class="nt"><span class="pc" title="Extraction confidence: the lowest of the required fields">${pct}</span><span class="atn">${esc(A.note)}</span>${p.pages > 1 ? `<span class="pg2">p${p.pageNo}/${p.pages}</span>` : ''}</span><span class="wx" data-wx="${p.id}" role="button" aria-label="Remove this file from the workspace" title="Remove this file from the workspace">×</span></button>`;
 }
 function groupsOf(ps) {
   const g = [];
@@ -1838,9 +1838,13 @@ function paintData() {
     return `<div class="fld ${fl ? (fl.sev === 'Error' ? 'f-err' : 'f-warn') : ''}" data-fk="${esc(k)}"><label for="wf${i}"><span>${cols[k] ? `<i class="cd" style="background:${cols[k]}"></i>` : ''}${esc(k)}${f.req ? ' *' : ''}</span><span data-src>${srcLbl(f)}</span></label>${f.mode === 'List' || v.includes('\n') ? `<textarea id="wf${i}" rows="${Math.min(8, Math.max(2, v.split('\n').length))}" data-wk="${esc(k)}">${esc(v)}</textarea>` : `<input id="wf${i}" data-wk="${esc(k)}" value="${esc(v)}">`}<div class="cb"><i style="width:${f.conf * 100}%;background:${confCol(f.conf)}"></i></div></div>`; }).join('');
   el.innerHTML = `<div class="wdb">
    <div class="wdh"><div style="min-width:0"><span class="sample">${p.pages > 1 ? 'Page ' + p.pageNo + ' of ' + p.pages + ' · ' : ''}${esc(p.iso)} ${Math.round(p.wMm)}×${Math.round(p.hMm)} mm · ${p.words.length} words</span><h3>${esc(val(p, 'Drawing Number') || p.file)}</h3><span class="sample" style="overflow-wrap:anywhere">${esc(p.file)}</span></div>${stPill(p)}</div>
-   <div class="wact">${ver ? '<button class="btn" id="wReopen">Reopen for edits</button>' : '<button class="btn pri" id="wAcc">✓ Accept</button>'}<button class="btn" id="wRaw">Raw data &amp; locations</button></div>
+   <div class="wact wact2">${ver ? '<button class="btn" id="wReopen">Reopen for edits</button>' : '<button class="btn pri" id="wAcc">✓ Accept</button>'}<details class="wmore"><summary class="btn" title="More actions for this sheet">More ▾</summary><div class="wmenu">
+     <button class="btn" id="wRaw" title="Every word, text item, line and annotation with its position on the sheet">Raw data &amp; locations</button>
+     ${p.quality !== 'None' && p.real && fileRefs.get(p.docKey) ? `<button class="btn ${p.cellRead ? 'on' : ''}" id="wCell" title="Read the drawn lines of the title block and take each value from the box its label sits in">${p.cellRead ? `✓ ${p.cellRead} values from cells` : 'Read using cell lines'}</button>` : ''}
+     ${p.quality !== 'None' && p.tplId ? '<button class="btn" id="wDes">Adjust template boxes</button>' : ''}
+     <button class="btn wrm" data-wx="${p.id}" title="Remove this file from the workspace">Remove this file</button></div></details></div>
    <div class="fld"><label for="wTpl"><span>Template</span><span>${p.tplId ? 'score ' + p.score.toFixed(2) + (p.forceTpl ? ' · chosen' : '') : p.method === 'Pairing' ? 'none · read by labels' : 'no text layer'}</span></label><select id="wTpl" ${p.quality === 'None' ? 'disabled' : ''}><option value="">Auto · ${p.tplId && !p.forceTpl ? esc(tplName(p.tplId)) : 'best match'}</option>${tOpts}</select></div>
-   <div class="row" style="margin:10px 0 6px">${p.quality !== 'None' && p.real && fileRefs.get(p.docKey) ? `<button class="btn sm ${p.cellRead ? 'on' : ''}" id="wCell" title="Read the drawn lines of the title block and take each value from the box its label sits in">${p.cellRead ? `✓ ${p.cellRead} values from cells` : 'Read using cell lines'}</button>` : ''}${p.quality !== 'None' ? `<button class="btn sm ${p.tplId ? '' : 'gold'}" id="wDes">${p.tplId ? 'Adjust template boxes' : 'Create template from this page'}</button>` : ''}</div>
+   ${p.quality !== 'None' && !p.tplId ? '<button class="btn gold wmk" id="wDes">Create template from this page</button>' : '<div style="height:8px"></div>'}
    <div id="wflags">${flagsHTML(p)}</div>
    ${p.projNum ? `<div class="fld"><label><span>Project number</span><span>from the drawing number</span></label><div class="mono">${esc(p.projNum)}</div></div>` : ''}
    <div id="wrv">${revHTML(p)}</div>
