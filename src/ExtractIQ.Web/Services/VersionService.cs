@@ -33,11 +33,14 @@ public static class VersionService
         public string? RevisionsJson { get; set; }
         public string ContentHash { get; set; } = "";
         public string? Words { get; set; }
+        public int? PageNo { get; set; }
+        public bool HasPdf { get; set; }
         public string Label => $"{(string.IsNullOrWhiteSpace(Revision) ? "–" : Revision)}.{CopyNo}";
     }
 
     const string Cols = @"VersionId, DrawingNumber, Revision, RevRank, CopyNo, Title, StageCode, IssueDate, FileName, BatchKey, AcceptedAtUtc,
-        WithdrawnAtUtc, WidthMm, HeightMm, FieldsJson, RevisionsJson, ContentHash";
+        WithdrawnAtUtc, WidthMm, HeightMm, FieldsJson, RevisionsJson, ContentHash, PageNo,
+        CAST(CASE WHEN StoragePath IS NOT NULL AND StoragePath <> N'' THEN 1 ELSE 0 END AS bit) AS HasPdf";
 
     public static async Task<Version?> LoadAsync(SqlConnection c, SqlTransaction? tx, int id, bool words) =>
         await c.QueryFirstOrDefaultAsync<Version>(
@@ -45,7 +48,17 @@ public static class VersionService
             new { Id = id }, tx);
 
     /* ---------- text on the sheet as short pieces with their place ---------- */
-    public sealed record Piece(string Text, string Zone, double X, double Y);
+    public sealed record Piece(string Text, string Zone, double X, double Y, double X1 = 0, double Y1 = 0);
+
+    /// <summary>Letter-spaced text ("T e l", "w w w . p n c a . c o m") read as words: three or more single characters in a row are one word.</summary>
+    static string Unspace(IEnumerable<string> words)
+    {
+        var res = new List<string>(); var run = new List<string>();
+        void Flush() { if (run.Count >= 3) res.Add(string.Concat(run)); else res.AddRange(run); run.Clear(); }
+        foreach (var w in words) { if (w.Length == 1) run.Add(w); else { Flush(); res.Add(w); } }
+        Flush();
+        return string.Join(" ", res).Trim();
+    }
 
     static readonly Regex Ws = new(@"\s+", RegexOptions.Compiled);
     static string Key(string s) => Ws.Replace(s, " ").Trim().ToUpperInvariant();
@@ -75,9 +88,9 @@ public static class VersionService
         string Zone(double x, double y) => tb is null ? "Sheet" : x >= tb[0] && x <= tb[2] && y >= tb[1] && y <= tb[3] ? "Title block" : "Drawing";
         void Add(List<(string t, double x0, double y0, double x1, double y1, bool rot)> g)
         {
-            var text = string.Join(" ", g.Select(w => w.t)).Trim(); if (text.Length == 0) return;
-            double x = g.Min(w => w.x0), y = g.Min(w => w.y0), cx = (x + g.Max(w => w.x1)) / 2, cy = (y + g.Max(w => w.y1)) / 2;
-            res.Add(new Piece(text, Zone(cx, cy), Math.Round(x, 1), Math.Round(y, 1)));
+            var text = Unspace(g.Select(w => w.t.Trim()).Where(t => t.Length > 0)); if (text.Length == 0) return;
+            double x = g.Min(w => w.x0), y = g.Min(w => w.y0), x1 = g.Max(w => w.x1), y1 = g.Max(w => w.y1), cx = (x + x1) / 2, cy = (y + y1) / 2;
+            res.Add(new Piece(text, Zone(cx, cy), Math.Round(x, 1), Math.Round(y, 1), Math.Round(x1, 1), Math.Round(y1, 1)));
         }
 
         // turned text: one piece per word
@@ -140,7 +153,7 @@ public static class VersionService
 
     /* ---------- compare ---------- */
     /// <summary>The differences from version a (older) to version b (newer). limit caps the lists of text pieces (counts are always full).</summary>
-    public static JsonObject Compare(Version a, Version b, int limit = 400)
+    public static JsonObject Compare(Version a, Version b, int limit = 400, bool overview = true)
     {
         var o = new JsonObject
         {
@@ -226,6 +239,7 @@ public static class VersionService
             if (parts.Count == 0) parts.Add("No change in values or text (layout or file details only)");
         }
         o["summary"] = string.Join(" · ", parts);
+        if (overview) o["overview"] = VersionOverview.Build(a, b, pa, pb, o);
         return o;
     }
 
@@ -233,7 +247,8 @@ public static class VersionService
     {
         ["versionId"] = v.VersionId, ["label"] = v.Label, ["revision"] = v.Revision, ["copy"] = v.CopyNo, ["title"] = v.Title,
         ["stage"] = v.StageCode, ["issueDate"] = v.IssueDate?.ToString("yyyy-MM-dd"), ["file"] = v.FileName, ["batch"] = v.BatchKey,
-        ["acceptedUtc"] = v.AcceptedAtUtc, ["withdrawn"] = v.WithdrawnAtUtc is not null
+        ["acceptedUtc"] = v.AcceptedAtUtc, ["withdrawn"] = v.WithdrawnAtUtc is not null,
+        ["widthMm"] = v.WidthMm, ["heightMm"] = v.HeightMm, ["pageNo"] = v.PageNo ?? 1, ["hasPdf"] = v.HasPdf
     };
 
     /// <summary>Works out and stores the change from the previous version for versions that do not have it yet (new ones, or ones
@@ -254,7 +269,7 @@ WHERE ChangeJson IS NULL AND (@Dwg IS NULL OR DrawingNumber = @Dwg) AND (@Page I
                 {
                     var a = await LoadAsync(c, tx, prev.Value, true); var b = await LoadAsync(c, tx, id, true);
                     if (a is null || b is null) continue;
-                    var d = Compare(a, b, 100);
+                    var d = Compare(a, b, 100, overview: false);
                     d.Remove("a"); d.Remove("b");
                     d["comparedWith"] = a.Label;
                     json = d.ToJsonString();

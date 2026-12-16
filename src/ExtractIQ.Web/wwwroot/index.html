@@ -484,6 +484,23 @@ body.still .blob{animation-play-state:paused}
 .rptab{display:flex;gap:6px;margin:0 0 10px}.rptab button{flex:1;justify-content:center}.vlist{display:grid}.vitem{display:grid;gap:3px;padding:8px 4px;border-top:1px solid var(--line);font-size:12.5px}.vitem.wd{opacity:.55}.vtop{display:flex;gap:6px;align-items:center;flex-wrap:wrap}.vfile{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.vsum{color:var(--mute);font-size:12px}.vcmp{display:grid;gap:8px;padding:10px 12px;border:1px solid var(--line);border-radius:14px;background:rgba(255,255,255,.55)}.vcmp .row{gap:6px;flex-wrap:wrap}.vcmp select{min-width:0;flex:1}.vres h4{margin:12px 0 4px}.vres .vz{font-size:11px;color:var(--mute);font-family:"JetBrains Mono",monospace;white-space:nowrap}.vres .vadd{color:var(--ok)}.vres .vrem{color:var(--red);text-decoration:line-through}.vres .vline{display:flex;gap:8px;justify-content:space-between;padding:2px 0;border-top:1px solid var(--line);font-size:12.5px}
 .rpt{width:100%;font-size:12.5px;border-collapse:collapse}.rpt th{text-align:left;color:var(--mute);font-weight:500;padding:4px 6px}.rpt td{padding:5px 6px;border-top:1px solid var(--line);vertical-align:top}.rpt tr.lt td{background:rgba(214,179,110,.16)}
 @media(max-width:1000px){.mo.rp .body{grid-template-columns:minmax(0,1fr)}}
+/* comparison popup: sheet with before/after slider and marks, and what changed in plain words */
+.cmo{z-index:46}.cmo .body{grid-template-columns:minmax(0,1fr) 480px}
+.cwrap{position:relative;flex:1;min-height:0;display:flex}.cwrap .vw{min-height:0}
+.cpg img{position:absolute;inset:0;width:100%;height:100%;display:block;user-select:none;-webkit-user-drag:none;border-radius:6px}.cpg .cA{position:absolute;inset:0;background:#fff;border-radius:6px}
+.chd{position:absolute;top:0;bottom:0;width:30px;margin-left:-15px;cursor:ew-resize;display:grid;place-items:center;touch-action:none;z-index:3}.chd:before{content:"";position:absolute;top:0;bottom:0;left:14px;width:2px;background:var(--ink);opacity:.85}
+.chd i{position:relative;width:30px;height:30px;border-radius:50%;background:var(--ink);color:#fff;display:grid;place-items:center;font:600 13px Inter,sans-serif;font-style:normal;letter-spacing:1px;box-shadow:0 2px 10px rgba(0,0,0,.3)}
+.ctag{position:absolute;top:8px;z-index:2;padding:3px 10px;border-radius:999px;background:rgba(21,21,21,.82);color:#fff;font-size:11.5px;pointer-events:none}.ctag.l{left:24px}.ctag.r{right:24px}
+.cm{position:absolute;border:1.5px solid var(--c);background:color-mix(in srgb,var(--c) 16%,transparent);border-radius:2px;cursor:pointer;min-width:6px;min-height:6px}.cm.sel{outline:3px solid var(--c);outline-offset:3px;animation:cmpulse 1s ease 2}@keyframes cmpulse{50%{outline-offset:10px}}.cov.off .cm{display:none}
+.cpd{border-radius:20px;overflow:auto;padding:16px;display:grid;align-content:start;gap:12px;min-height:0}.cpd h4{margin:0 0 6px;font:600 13px Inter,sans-serif}
+.csum{border:1px solid var(--line2);border-radius:16px;padding:14px;background:rgba(255,255,255,.75);display:grid;gap:8px}.csum .chead{margin:0;font:500 16px/1.35 "Red Hat Display",Inter,sans-serif}.csum ul{margin:0;padding-left:18px;display:grid;gap:6px;font-size:13px;line-height:1.45}
+.cwho{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);gap:8px;align-items:center}.cside{display:grid;gap:2px;font-size:12.5px;padding:10px 12px;border:1px solid var(--line);border-radius:14px;background:rgba(255,255,255,.55);align-self:stretch;align-content:start}.cside b{font-size:15px}.cside small{font-weight:400;color:var(--mute)}.car{color:var(--mute)}
+.cchips{display:flex;gap:6px;flex-wrap:wrap}.cgrp{border:1px solid var(--line);border-radius:14px;background:rgba(255,255,255,.55);overflow:hidden}.cgh{padding:10px 12px 8px;display:grid;gap:2px}.cgh b{font-size:13.5px}.cgh span{font-size:12px;color:var(--mute)}.cgrp .rpt td,.cgrp .rpt th{padding:5px 12px}
+.crow{display:flex;gap:8px;align-items:baseline;width:100%;text-align:left;padding:6px 12px;border:0;border-top:1px solid var(--line);background:none;font:inherit;font-size:12.5px;cursor:pointer;color:inherit}.crow:hover,.crow.on{background:rgba(214,179,110,.16)}
+.crow .ctg{flex:none;width:58px;font-size:11px;font-weight:600;color:var(--c)}.crow .ctx{flex:1;min-width:0;overflow-wrap:anywhere}.crow .ctx s{color:var(--mute)}.crow .ctx b{font-weight:500}.crow .cn{flex:none;color:var(--mute);font-size:11.5px;white-space:nowrap}
+.clg{display:flex;gap:10px;font-size:11.5px;color:var(--mute);align-items:center;flex-wrap:wrap}.clg i{display:inline-block;width:9px;height:9px;border-radius:2px;background:var(--c);margin-right:4px}
+.craw summary{cursor:pointer;font-size:12.5px;color:var(--mute);padding:4px 0}
+@media(max-width:1000px){.cmo .body{grid-template-columns:minmax(0,1fr)}.cpd{max-height:45vh}}
 .tcard.tg{border:2px solid var(--tg);position:relative}.tcard .tgb{display:block;margin:10px 10px 0;padding:4px 10px;border-radius:999px;background:var(--tg);color:#fff;font-size:11.5px;font-weight:600;width:max-content;max-width:calc(100% - 20px)}
 .lbd{margin-top:8px;font-size:12.5px}.lbd summary{cursor:pointer;color:var(--mute)}.lbd summary b{color:var(--ink)}.lbt{width:100%;border-collapse:collapse;margin-top:6px}.lbt th{font-weight:500;color:var(--mute);text-align:left;font-size:11.5px;padding:3px 6px;border-bottom:1px solid var(--line)}.lbt td{padding:3px 6px;border-bottom:1px solid var(--line);vertical-align:top}.lbt tr.ok td:last-child{color:var(--ok)}.lbt tr.no td:last-child{color:var(--amb)}.lbt .mono{font-family:'JetBrains Mono',monospace;font-size:11.5px;white-space:nowrap}
 .tcard .tno{font:600 12px "JetBrains Mono",monospace;background:#151515;color:#d6b36e;border-radius:999px;padding:2px 8px;margin-right:4px;vertical-align:2px}
@@ -3389,7 +3406,7 @@ API.verPaint = () => {
     '<span class="vsum" style="margin-left:auto">' + e(fmtRecv(v.AcceptedAtUtc)) + '</span>' + (v.HasPdf ? '<a class="btn sm" href="' + API.url + '/versions/' + v.VersionId + '/pdf" target="_blank" rel="noopener">PDF</a>' : '') + '</div>' +
     '<div>' + e(v.Summary || '') + (v.ComparedWith && v.Summary && !v.IdenticalTo ? ' <span class="vsum">(from ' + e(v.ComparedWith) + ')</span>' : '') + '</div>' +
     '<div class="vsum vfile" title="' + e(v.FileName) + '">' + e(v.FileName) + (v.BatchKey ? ' · ' + e(v.BatchKey) : '') + '</div></div>').join('');
-  el.innerHTML = cmp + '<div id="vRes">' + API.verResHTML() + '</div>' +
+  el.innerHTML = cmp + '<div id="vRes">' + API.verMini() + '</div>' +
     '<div class="rvb"><div class="rvh"><b>Accepted versions</b><span>newest revision first</span></div><div class="vlist">' + rows + '</div></div>';
 };
 API.verResHTML = () => {
@@ -3417,12 +3434,9 @@ mo.addEventListener('click', async e => {
     if (ver && (VS.id !== +mo.dataset.rpd || !v.innerHTML)) API.verLoad(+mo.dataset.rpd);
     return;
   }
-  const all = e.target.closest('[data-vall]'); if (all) { e.stopPropagation(); VS.all[all.dataset.vall] = true; $('#vRes').innerHTML = API.verResHTML(); return; }
   if (e.target.closest('#vGo')) {
     e.stopPropagation(); const pr = API.verPair(); if (!pr) return;
-    $('#vRes').innerHTML = '<p class="sample">Comparing…</p>'; VS.all = {};
-    try { VS.res = await API.req('GET', '/versions/compare?a=' + pr[0] + '&b=' + pr[1]); } catch (err) { VS.res = { error: 'The comparison failed: ' + err.message }; }
-    const r = $('#vRes'); if (r) r.innerHTML = API.verResHTML();
+    VS.all = {}; API.cmpOpen(pr[0], pr[1]);   /* the comparison opens in its own popup */
   }
 });
 mo.addEventListener('change', e => {
@@ -3439,6 +3453,183 @@ mo.addEventListener('change', e => {
     VS.res = null; API.verPaint();
   }
 });
+/* ---------- the comparison popup ----------
+   Compare opens its own popup over the register row popup. Right: what changed in plain words (a headline, a few sentences,
+   then the changes grouped by kind: room names, areas, levels, dimensions, notes). Left: the sheet. With the PDFs of both
+   versions stored, the two sheets lie on top of each other with a slider between them, and every change is marked on the
+   sheet; without a PDF the marks are drawn on an empty sheet. The differences come from the server (no AI). */
+const cmo = document.createElement('div'); cmo.className = 'mo cmo'; document.body.appendChild(cmo);
+const CP = { R: null, kind: 'all', mode: 'b', slideOk: false, hl: true, pos: 50, z: 1, img: {}, urls: [], more: {}, sel: null, rawOpen: false, token: 0 };
+const CTYPE = { changed: ['Changed', 'var(--gold)'], added: ['Added', 'var(--ok)'], removed: ['Removed', 'var(--red)'], moved: ['Moved', 'var(--blue)'] };
+const CLEVEL = { None: ['No change', 'p-ok'], 'Title block only': ['Title block only', 'p-mute'], Minor: ['Small update', 'p-ok'], Moderate: ['Moderate update', 'p-warn'], Major: ['Large update', 'p-err'] };
+const cRev = m => 'Rev ' + (m.revision == null || m.revision === '' ? '–' : m.revision);
+API.verImg = async m => {
+  const r = await fetch(API.url + '/versions/' + m.versionId + '/pdf'); if (!r.ok) throw new Error('No stored PDF');
+  const doc = await PDF.getDocument({ data: new Uint8Array(await r.arrayBuffer()), ...wk() }).promise;
+  try {
+    const pg = await doc.getPage(Math.min(doc.numPages, m.pageNo || 1)), vp1 = pg.getViewport({ scale: 1 });
+    const vp = pg.getViewport({ scale: Math.min(4000 / vp1.width, 4000 / vp1.height * 0.7, 4) });
+    const c = document.createElement('canvas'); c.width = vp.width; c.height = vp.height;
+    await pg.render({ canvasContext: c.getContext('2d', { alpha: false }), viewport: vp }).promise;
+    return await toURL(c);
+  } finally { try { doc.destroy(); } catch (e) { } }
+};
+API.cmpClose = () => { CP.token++; cmo.classList.remove('show'); cmo.innerHTML = ''; CP.urls.forEach(u => { if (String(u).startsWith('blob:')) URL.revokeObjectURL(u); }); CP.urls = []; CP.img = {}; CP.R = null; };
+API.cmpOpen = async (a, b) => {
+  const tk = ++CP.token;
+  cmo.innerHTML = '<div class="in"><div class="mh"><b style="font:500 18px \'Red Hat Display\',Inter,sans-serif">Comparing…</b><button class="btn sm" data-cx="1">Close</button></div><div class="body"><p class="sample" style="padding:20px">Working out what changed between the two versions…</p></div></div>';
+  cmo.classList.add('show');
+  let R; try { R = await API.req('GET', '/versions/compare?a=' + a + '&b=' + b); } catch (err) { R = { error: 'The comparison failed: ' + err.message }; }
+  if (tk !== CP.token) return;
+  VS.res = R; const mini = $('#vRes'); if (mini) mini.innerHTML = API.verMini();
+  if (R.error || !R.overview) { cmo.querySelector('.body').innerHTML = '<p class="sample" style="padding:20px;color:var(--red)">' + esc(R.error || 'The server did not return a summary. Restart the app so it runs the latest build.') + '</p>'; return; }
+  const A = R.a, B = R.b, ar = m => (m.widthMm || 1189) / (m.heightMm || 841);
+  Object.assign(CP, { R, kind: 'all', hl: true, pos: 50, z: 1, img: {}, more: {}, sel: null, rawOpen: false });
+  CP.slideOk = !!(A.hasPdf && B.hasPdf) && Math.abs(ar(A) - ar(B)) / ar(B) < 0.02;
+  CP.mode = CP.slideOk ? 'slide' : B.hasPdf || !A.hasPdf ? 'b' : 'a';
+  API.cmpPaint();
+  for (const s of ['a', 'b']) if (R[s].hasPdf) {
+    try { const u = await API.verImg(R[s]); if (tk !== CP.token) { URL.revokeObjectURL(u); return; } CP.img[s] = u; CP.urls.push(u); }
+    catch (e) { if (tk !== CP.token) return; R[s].hasPdf = false; if (CP.mode === 'slide') { CP.slideOk = false; CP.mode = s === 'a' ? 'b' : 'a'; } }
+    API.cmpSheet();
+  }
+};
+/* the changes shown: every place of every row, of the kind picked. Before shows what was there, After what is there now. */
+API.cmpMarks = () => {
+  const R = CP.R, out = [];
+  (R.overview.groups || []).forEach(g => { if (CP.kind !== 'all' && CP.kind !== g.key) return;
+    g.rows.forEach((r, ri) => r.at.forEach((p, pi) => {
+      const side = CP.mode === 'slide' ? (r.type === 'removed' ? 'a' : 'b') : CP.mode, bx = p[side]; if (!bx) return;
+      out.push({ g: g.key, ri, pi, type: r.type, side, bx, tip: (CTYPE[r.type] || [''])[0] + ': ' + (r.type === 'changed' ? r.a + ' → ' + r.b : r.b || r.a) });
+    })); });
+  return out;
+};
+API.cmpFrac = (bx, side) => { const m = CP.R[side], W = m.widthMm || 1189, H = m.heightMm || 841, pad = 1.2; return [(bx[0] - pad) / W, (bx[1] - pad) / H, (bx[2] + pad) / W, (bx[3] + pad) / H].map(v => Math.max(0, Math.min(1, v))); };
+API.cmpSheet = () => {
+  const el = cmo.querySelector('#cSheet'); if (!el || !CP.R) return;
+  const R = CP.R, A = R.a, B = R.b, e = v => esc(v == null ? '' : String(v)), base = CP.mode === 'a' ? A : B;
+  const keep = el.querySelector('.cvw'), sc = keep ? [keep.scrollLeft, keep.scrollTop] : null;
+  const mb = (k, l, ok, t) => '<button class="btn sm' + (CP.mode === k ? ' on' : '') + '" data-cmode="' + k + '"' + (ok ? '' : ' disabled') + ' title="' + e(t) + '">' + l + '</button>';
+  const wait = s => R[s].hasPdf && !CP.img[s];
+  const note = !A.hasPdf && !B.hasPdf ? 'No PDF was stored for these versions (Save PDFs was off), so the changes are marked on an empty sheet.'
+    : !A.hasPdf || !B.hasPdf ? 'No PDF was stored for ' + cRev(!A.hasPdf ? A : B) + ' (' + (!A.hasPdf ? A : B).label + '), so there is no slider. Its changes are marked on an empty sheet.'
+    : !CP.slideOk ? 'The two sheets have different sizes, so they are shown one at a time instead of with the slider.' : '';
+  const marks = API.cmpMarks();
+  el.innerHTML = '<div class="vbar">' + mb('slide', 'Slider', CP.slideOk, 'Both sheets on top of each other: drag the line to see before and after') + mb('a', 'Before · ' + e(cRev(A)), true, 'The earlier sheet only') + mb('b', 'After · ' + e(cRev(B)), true, 'The later sheet only') +
+    '<span style="width:8px"></span><button class="btn sm" data-cz="fit">Whole sheet</button><button class="btn sm" data-cz="in" aria-label="Zoom in">+</button><button class="btn sm" data-cz="out" aria-label="Zoom out">−</button>' +
+    '<button class="btn sm' + (CP.hl ? ' on' : '') + '" data-chl="1" title="Show or hide the marks on the changes">Marks ' + (CP.hl ? 'on' : 'off') + '</button><span class="sp"></span>' +
+    '<span class="clg">' + Object.entries(CTYPE).map(([k, [l, c]]) => '<span><i style="--c:' + c + '"></i>' + l + '</span>').join('') + '</span></div>' +
+    (note ? '<p class="sample" style="margin:0 12px 6px">' + e(note) + '</p>' : '') +
+    '<div class="cwrap"><div class="vw cvw"><div class="pg cpg" style="aspect-ratio:' + (base.widthMm || 1189) + '/' + (base.heightMm || 841) + ';width:' + (CP.z * 100) + '%">' +
+    (CP.mode !== 'a' && CP.img.b ? '<img alt="" draggable="false" src="' + CP.img.b + '">' : '') +
+    (CP.mode !== 'b' ? '<div class="cA">' + (CP.img.a ? '<img alt="" draggable="false" src="' + CP.img.a + '">' : '') + '</div>' : '') +
+    ((CP.mode === 'slide' ? wait('a') || wait('b') : wait(CP.mode)) ? '<div class="rendering mini">Rendering the sheet…</div>' : '') +
+    '<div class="ov pan cov' + (CP.hl ? '' : ' off') + '">' + marks.map(m => { const f = API.cmpFrac(m.bx, m.side), on = CP.sel && CP.sel.g === m.g && CP.sel.ri === m.ri && CP.sel.pi === m.pi;
+      return '<div class="cm' + (on ? ' sel' : '') + '" data-mg="' + m.g + '" data-mr="' + m.ri + '" data-mp="' + m.pi + '" title="' + e(m.tip) + '" style="--c:' + CTYPE[m.type][1] + ';left:' + (f[0] * 100) + '%;top:' + (f[1] * 100) + '%;width:' + ((f[2] - f[0]) * 100) + '%;height:' + ((f[3] - f[1]) * 100) + '%"></div>'; }).join('') + '</div>' +
+    '</div></div>' + (CP.mode === 'slide' ? '<div class="chd" title="Drag to slide between before and after"><i>‹›</i></div><span class="ctag l">Before · ' + e(cRev(A)) + '</span><span class="ctag r">After · ' + e(cRev(B)) + '</span>'
+      : '<span class="ctag l">' + (CP.mode === 'a' ? 'Before · ' + e(cRev(A)) : 'After · ' + e(cRev(B))) + '</span>') + '</div>';
+  const vw = el.querySelector('.cvw'); if (sc) { vw.scrollLeft = sc[0]; vw.scrollTop = sc[1]; }
+  vw.addEventListener('scroll', API.cmpClip, { passive: true });
+  vw.addEventListener('wheel', ev => { if (!ev.ctrlKey) return; ev.preventDefault(); API.cmpZoom(CP.z * (ev.deltaY < 0 ? 1.15 : 1 / 1.15)); }, { passive: false });
+  API.cmpClip();
+};
+/* the slider: the earlier sheet is shown left of the line, the later sheet right of it. The line stays in view while zooming and panning. */
+API.cmpClip = () => {
+  const wrap = cmo.querySelector('.cwrap'), cA = cmo.querySelector('.cA'), hd = cmo.querySelector('.chd'); if (!wrap || !cA) return;
+  if (CP.mode !== 'slide') { cA.style.clipPath = ''; return; }
+  const wr = wrap.getBoundingClientRect(), pr = cmo.querySelector('.cpg').getBoundingClientRect(), x = wr.width * CP.pos / 100;
+  if (hd) hd.style.left = x + 'px';
+  cA.style.clipPath = 'inset(0 ' + Math.max(0, Math.min(pr.width, pr.right - (wr.left + x))) + 'px 0 0)';
+};
+API.cmpZoom = z => {
+  const vw = cmo.querySelector('.cvw'), pg = cmo.querySelector('.cpg'); if (!vw) return;
+  const cx = (vw.scrollLeft + vw.clientWidth / 2) / Math.max(1, pg.clientWidth), cy = (vw.scrollTop + vw.clientHeight / 2) / Math.max(1, pg.clientHeight);
+  CP.z = Math.max(1, Math.min(16, z)); pg.style.width = (CP.z * 100) + '%';
+  vw.scrollLeft = cx * pg.clientWidth - vw.clientWidth / 2; vw.scrollTop = cy * pg.clientHeight - vw.clientHeight / 2; API.cmpClip();
+};
+API.cmpFocus = (r, minSpan) => {
+  const vw = cmo.querySelector('.cvw'), pg = cmo.querySelector('.cpg'); if (!vw) return;
+  const m = CP.mode === 'a' ? CP.R.a : CP.R.b, ar = (m.heightMm || 841) / (m.widthMm || 1189), vwW = vw.clientWidth - 24, vwH = vw.clientHeight - 24;
+  const cx = (r[0] + r[2]) / 2, cy = (r[1] + r[3]) / 2, rw = Math.max(minSpan || .02, r[2] - r[0]), rh = Math.max((minSpan || .02) * .6, r[3] - r[1]);
+  CP.z = Math.max(1, Math.min(16, Math.min(.9 / rw, .9 * vwH / (rh * vwW * ar)))); pg.style.width = (CP.z * 100) + '%';
+  requestAnimationFrame(() => { const W = pg.clientWidth, H = pg.clientHeight; vw.scrollLeft = cx * W - vw.clientWidth / 2 + 12; vw.scrollTop = cy * H - vw.clientHeight / 2 + 12; API.cmpClip(); });
+};
+API.cmpRowHTML = (g, r, ri) => {
+  const e = v => esc(v == null ? '' : String(v)), [lab, col] = CTYPE[r.type] || ['', 'var(--mute)'], on = CP.sel && CP.sel.g === g.key && CP.sel.ri === ri;
+  const tx = r.type === 'changed' ? '<s>' + e(r.a) + '</s> → <b>' + e(r.b) + '</b>' : r.type === 'removed' ? '<s>' + e(r.a) + '</s>' : '<b>' + e(r.b) + '</b>';
+  return '<button class="crow' + (on ? ' on' : '') + '" data-cg="' + g.key + '" data-cr="' + ri + '" title="Show on the sheet' + (r.n > 1 ? ' (click again for the next place)' : '') + '"><span class="ctg" style="--c:' + col + '">' + lab + '</span><span class="ctx">' + tx + '</span><span class="cn">' +
+    (r.n > 1 ? (on ? 'place ' + (CP.sel.pi + 1) + ' of ' + Math.min(r.n, r.at.length) : r.n + ' places') : '') + '</span></button>';
+};
+API.cmpPanel = () => {
+  const el = cmo.querySelector('#cPanel'); if (!el || !CP.R) return;
+  const R = CP.R, O = R.overview, A = R.a, B = R.b, e = v => esc(v == null ? '' : String(v)), top = el.scrollTop;
+  const [ll, lc] = CLEVEL[O.level] || [O.level, 'p-mute'];
+  const sum = '<div class="csum"><div class="row" style="justify-content:space-between"><b>What changed</b><span class="pill ' + lc + '">' + e(ll) + '</span></div><p class="chead">' + e(O.headline) + '</p>' +
+    ((O.points || []).length ? '<ul>' + O.points.map(p => '<li>' + e(p) + '</li>').join('') + '</ul>' : '') + '</div>';
+  const side = (t, m) => '<div class="cside"><span class="sample">' + t + '</span><b class="mono">' + e(cRev(m)) + ' <small>(' + e(m.label) + ')</small></b><span>' + e(m.issueDate ? 'Issued ' + m.issueDate : '') + (m.stage ? ' · ' + e(m.stage) : '') + '</span><span class="sample" style="overflow-wrap:anywhere">' + e(m.file) + '</span><span class="sample">Accepted ' + e(fmtRecv(m.acceptedUtc)) + (m.withdrawn ? ' · withdrawn' : '') + '</span></div>';
+  const who = '<div class="cwho">' + side('Before', A) + '<span class="car">→</span>' + side('After', B) + '</div>';
+  const F = R.fields || [], RV = R.revisions || {}, rl = x => [x.rev, x.date, x.description, x.by].filter(Boolean).join(' · ');
+  const tbRows = F.map(f => '<tr><td>' + e(f.field) + '</td><td class="vrem">' + e(f.a) + '</td><td class="vadd">' + e(f.b) + '</td></tr>').join('') +
+    (RV.added || []).map(x => '<tr><td>Revision table</td><td></td><td class="vadd">' + e(rl(x)) + '</td></tr>').join('') +
+    (RV.removed || []).map(x => '<tr><td>Revision table</td><td class="vrem">' + e(rl(x)) + '</td><td></td></tr>').join('') +
+    (RV.changed || []).map(c => '<tr><td>Revision table · ' + e(c.rev) + '</td><td class="vrem">' + e(rl(c.a)) + '</td><td class="vadd">' + e(rl(c.b)) + '</td></tr>').join('');
+  const tb = tbRows ? '<div class="cgrp vres"><div class="cgh"><b>Title block</b><span>The values read from the title block and its revision table</span></div><table class="rpt"><thead><tr><th></th><th>Before</th><th>After</th></tr></thead><tbody>' + tbRows + '</tbody></table></div>' : '';
+  const areas = (O.areas || []).filter(a => a.n >= 2);
+  const where = areas.length ? '<div><h4>Where on the sheet</h4><div class="cchips">' + areas.map(a => '<button class="btn sm" data-carea="' + (O.areas || []).indexOf(a) + '" title="Zoom to this part of the sheet">' + e(a.name.charAt(0).toUpperCase() + a.name.slice(1)) + ' · ' + a.n + '</button>').join('') + '</div></div>' : '';
+  const G = O.groups || [], tot = G.reduce((n, g) => n + g.total, 0);
+  const chips = G.length ? '<div><h4>What changed on the sheet, by kind</h4><div class="cchips">' + [{ key: 'all', name: 'All', total: tot }].concat(G).map(g => '<button class="btn sm' + (CP.kind === g.key ? ' pri' : '') + '" data-ckind="' + g.key + '">' + e(g.name) + ' · ' + g.total + '</button>').join('') + '</div></div>' : '';
+  const groups = G.filter(g => CP.kind === 'all' || CP.kind === g.key).map(g => { const all = CP.more[g.key] || CP.kind === g.key, rows = all ? g.rows : g.rows.slice(0, 8);
+    const cnt = ['changed', 'added', 'removed', 'moved'].filter(k => g[k]).map(k => g[k] + ' ' + k).join(' · ');
+    return '<div class="cgrp"><div class="cgh"><b>' + e(g.name) + '</b><span>' + e(g.hint) + '</span><span>' + e(cnt) + '</span></div>' + rows.map(r => API.cmpRowHTML(g, r, g.rows.indexOf(r))).join('') +
+      (g.rows.length > rows.length ? '<button class="crow" data-cmore="' + g.key + '"><span class="ctx" style="color:var(--goldd)">Show all ' + g.rows.length + ' lines</span></button>' : '') + '</div>'; }).join('');
+  const raw = '<details class="craw"' + (CP.rawOpen ? ' open' : '') + '><summary>Every text difference, word by word (exact list)</summary><div id="cRaw">' + API.verResHTML() + '</div></details>';
+  el.innerHTML = sum + who + tb + where + chips + groups + (O.level === 'None' ? '' : raw);
+  el.scrollTop = top;
+};
+API.cmpPaint = () => {
+  const R = CP.R, A = R.a, B = R.b, e = v => esc(v == null ? '' : String(v));
+  cmo.innerHTML = '<div class="in"><div class="mh"><div style="display:grid;min-width:0"><b style="font:500 18px \'Red Hat Display\',Inter,sans-serif">Compare · ' + e(R.drawingNumber) + '</b><span class="sample">' + e(B.title || A.title || '') + ' · ' + e(cRev(A)) + ' → ' + e(cRev(B)) + '</span></div>' +
+    '<div class="row"><a class="btn sm" href="' + API.url + '/versions/compare?a=' + A.versionId + '&b=' + B.versionId + '&download=1" title="The same comparison as a JSON file, to give to an AI later (short text pieces only, never the PDF)">Download for AI</a><button class="btn sm" data-cx="1">Close</button></div></div>' +
+    '<div class="body"><div class="vbox glass" id="cSheet"></div><aside class="glass cpd" id="cPanel" aria-label="What changed"></aside></div></div>';
+  API.cmpSheet(); API.cmpPanel();
+};
+/* show one place of a row on the sheet; in slider mode the line moves so the sheet that holds it is the one in view */
+API.cmpShow = (gk, ri, pi) => {
+  const g = (CP.R.overview.groups || []).find(x => x.key === gk), r = g && g.rows[ri]; if (!r || !r.at.length) return;
+  pi = ((pi % r.at.length) + r.at.length) % r.at.length; const p = r.at[pi], side = r.type === 'removed' ? 'a' : 'b';
+  CP.sel = { g: gk, ri, pi }; CP.hl = true;
+  if (CP.mode === 'slide') CP.pos = side === 'a' ? 82 : 18; else if (!p[CP.mode]) CP.mode = side;
+  const use = CP.mode === 'slide' ? side : CP.mode;
+  API.cmpSheet(); API.cmpPanel(); API.cmpFocus(API.cmpFrac(p[use], use), .14);
+};
+cmo.addEventListener('click', e => {
+  if (e.target === cmo || e.target.closest('[data-cx]')) { API.cmpClose(); return; }
+  const t = e.target.closest('[data-cmode],[data-cz],[data-chl],[data-ckind],[data-cmore],[data-cg],[data-carea],[data-mg],[data-vall]'); if (!t || !CP.R) return;
+  const d = t.dataset;
+  if (d.cmode) { CP.mode = d.cmode; API.cmpSheet(); }
+  else if (d.cz) { if (d.cz === 'fit') API.cmpZoom(1); else API.cmpZoom(CP.z * (d.cz === 'in' ? 1.4 : 1 / 1.4)); }
+  else if (d.chl) { CP.hl = !CP.hl; API.cmpSheet(); }
+  else if (d.ckind) { CP.kind = d.ckind; CP.sel = null; API.cmpSheet(); API.cmpPanel(); }
+  else if (d.cmore) { CP.more[d.cmore] = true; API.cmpPanel(); }
+  else if (d.cg) { const same = CP.sel && CP.sel.g === d.cg && CP.sel.ri === +d.cr; API.cmpShow(d.cg, +d.cr, same ? CP.sel.pi + 1 : 0); }
+  else if (d.carea) { const a = CP.R.overview.areas[+d.carea]; if (a) API.cmpFocus(API.cmpFrac(a.box, 'b')); }
+  else if (d.mg) { CP.sel = { g: d.mg, ri: +d.mr, pi: +d.mp }; if (CP.kind !== 'all' && CP.kind !== d.mg) CP.kind = 'all'; if (+d.mr >= 8) CP.more[d.mg] = true;
+    API.cmpSheet(); API.cmpPanel(); const row = cmo.querySelector('.crow.on'); if (row) row.scrollIntoView({ block: 'center', behavior: 'smooth' }); }
+  else if (d.vall) { VS.all[d.vall] = true; CP.rawOpen = true; const r = cmo.querySelector('#cRaw'); if (r) r.innerHTML = API.verResHTML(); }
+});
+cmo.addEventListener('toggle', e => { if (e.target.classList && e.target.classList.contains('craw')) CP.rawOpen = e.target.open; }, true);
+cmo.addEventListener('pointerdown', e => {
+  if (e.button !== 0) return;
+  const hd = e.target.closest('.chd'), wrap = cmo.querySelector('.cwrap');
+  if (hd && wrap) { e.preventDefault(); const mv = ev => { const r = wrap.getBoundingClientRect(); CP.pos = Math.max(2, Math.min(98, (ev.clientX - r.left) / r.width * 100)); API.cmpClip(); }, up = () => { removeEventListener('pointermove', mv); removeEventListener('pointerup', up); }; addEventListener('pointermove', mv); addEventListener('pointerup', up); return; }
+  if (e.target.closest('.cov') && !e.target.closest('.cm')) { const vw = cmo.querySelector('.cvw'), sx = e.clientX, sy = e.clientY, l = vw.scrollLeft, t = vw.scrollTop; const mv = ev => { vw.scrollLeft = l - (ev.clientX - sx); vw.scrollTop = t - (ev.clientY - sy); }, up = () => { removeEventListener('pointermove', mv); removeEventListener('pointerup', up); }; addEventListener('pointermove', mv); addEventListener('pointerup', up); }
+});
+addEventListener('resize', () => { if (cmo.classList.contains('show')) API.cmpClip(); });
+/* Escape closes the comparison first, then the popups under it */
+addEventListener('keydown', e => { if (e.key === 'Escape' && cmo.classList.contains('show')) { e.stopImmediatePropagation(); e.preventDefault(); API.cmpClose(); } }, true);
+/* in the versions tab: the headline of the last comparison */
+API.verMini = () => { const R = VS.res; if (!R) return ''; if (R.error) return '<p class="sample" style="color:var(--red)">' + esc(R.error) + '</p>';
+  return '<div class="vres"><h4>' + esc((R.a || {}).label) + ' → ' + esc((R.b || {}).label) + '</h4><p style="margin:0">' + esc((R.overview || {}).headline || R.summary || '') + '</p></div>'; };
 /* the sheet popup of the Workspace has no register layout */
 { const _op = openPage; openPage = (...a) => { mo.classList.remove('rp'); return _op(...a); }; }
 /* and closing the popup always drops it, however the sheet popup is opened next. Only when it is there: classList.remove
