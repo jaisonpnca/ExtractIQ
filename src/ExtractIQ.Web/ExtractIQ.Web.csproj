@@ -7,6 +7,7 @@
     <RootNamespace>ExtractIQ.Web</RootNamespace>
     <AssemblyName>ExtractIQ.Web</AssemblyName>
     <InvariantGlobalization>false</InvariantGlobalization>
+    <UserSecretsId>d33f8523-5c0c-407f-af49-212dac52d3e1</UserSecretsId>
   </PropertyGroup>
 
   <ItemGroup>
