@@ -71,7 +71,7 @@ public sealed class RuleCache
         {
             try
             {
-                nf.Add(new NumberFormatRule(r.Id, r.Name, new Regex(r.Pattern, RegexOptions.CultureInvariant | RegexOptions.IgnoreCase), r.Priority));
+                nf.Add(new NumberFormatRule(r.Id, r.Name, new Regex(r.Pattern, RegexOptions.CultureInvariant | RegexOptions.IgnoreCase, TimeSpan.FromMilliseconds(200)), r.Priority));
             }
             catch (ArgumentException) { /* an invalid pattern is skipped; the rules screen reports it when saving */ }
         }

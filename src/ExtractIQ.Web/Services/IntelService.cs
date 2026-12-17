@@ -152,7 +152,9 @@ public sealed class IntelService
         {
             foreach (var nf in rules.NumberFormats)
             {
-                var m = nf.Rx.Match(dn);
+                Match m;
+                try { m = nf.Rx.Match(dn); }
+                catch (RegexMatchTimeoutException) { continue; }   // a pattern from Settings that runs away is skipped, not waited for
                 if (!m.Success) continue;
                 string? G(string name) => m.Groups[name] is { Success: true } g && g.Value.Length > 0 ? g.Value : null;
                 res.NumberFormatId = nf.Id;
@@ -200,15 +202,10 @@ public sealed class IntelService
         {
             res.Scale = f.Scale?.Trim();
             var m = ScaleRx.Match(sc);
-            if (m.Success && int.TryParse(m.Groups[1].Value, out var den))
-            {
-                res.ScaleDen = den;
-                if (rules.StandardScales.Count > 0 && !rules.StandardScales.Contains(den))
-                    res.Flags.Add(new ServerFlag("SCALE_CHECK", "Scale", $"Scale 1:{den} is not one of the standard scales."));
-            }
+            // any 1:n is accepted: there is no check against a list of standard scales (removed 15 Dec 2026)
+            if (m.Success && int.TryParse(m.Groups[1].Value, out var den)) res.ScaleDen = den;
             else if (NtsRx.IsMatch(sc)) res.Nts = true;
-            else if (!AsShownRx.IsMatch(sc))
-                res.Flags.Add(new ServerFlag("SCALE_CHECK", "Scale", $"Scale \"{f.Scale}\" could not be read as 1:n, NTS or AS SHOWN."));
+            // a scale that is not 1:n, NTS or AS SHOWN is flagged by the Scale field's pattern in the app, not here (15 Dec 2026)
         }
 
         // 6. revision order and stage

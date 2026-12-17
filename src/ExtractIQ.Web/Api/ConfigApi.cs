@@ -69,7 +69,10 @@ public static class ConfigApi
                 .ToList();
 
             var batches = (await c.QueryAsync<(string BatchKey, string Name, int FileCount, string? Label)>(
-                "SELECT BatchKey, Name, FileCount, Label FROM xiq.Batches ORDER BY BatchId"))
+                @"SELECT b.BatchKey, b.Name, b.FileCount, b.Label FROM xiq.Batches b
+WHERE NOT EXISTS (SELECT 1 FROM xiq.Documents d JOIN xiq.Pages p ON p.DocumentId = d.DocumentId WHERE d.BatchId = b.BatchId)
+   OR EXISTS     (SELECT 1 FROM xiq.Documents d JOIN xiq.Pages p ON p.DocumentId = d.DocumentId WHERE d.BatchId = b.BatchId AND p.WorkspaceClearedUtc IS NULL)
+ORDER BY b.BatchId"))
                 .Select(b => new { id = b.BatchKey, name = b.Name, files = b.FileCount, at = b.Label ?? "" })
                 .ToList();
 
@@ -77,16 +80,26 @@ public static class ConfigApi
                 ((SELECT ISNULL(MAX(PageKey), 0) FROM xiq.Pages)),
                 ((SELECT ISNULL(MAX(TemplateKey), 0) FROM xiq.Templates))) AS t(v));");
 
+            // batch numbers must never be reused, including those of batches that were cleared from the workspace
+            var maxBatchNo = await c.ExecuteScalarAsync<int>("SELECT ISNULL(MAX(TRY_CAST(SUBSTRING(BatchKey, 3, 10) AS int)), 0) FROM xiq.Batches WHERE BatchKey LIKE N'B-%';");
+
+            // correct values, search synonyms, benchmark runs. A database without patch_2026-12-14 still loads, without them.
+            object? measure;
+            try { measure = await MeasureApi.LoadAsync(c); }
+            catch (Microsoft.Data.SqlClient.SqlException ex) when (ex.Number == 208) { measure = null; }   // 208: table not found
+
             return Results.Ok(new
             {
-                workspace = Set("Workspace.Name", "ExtractIQ"),
+                workspace = "ExtractIQ",
                 fieldDefs,
                 templates,
                 revCfg,
                 checks,
                 batches,
                 settings,
-                nextId
+                nextId,
+                maxBatchNo,
+                measure
             });
         });
 
@@ -213,6 +226,19 @@ INSERT xiq.AuditLog (Action, Entity, EntityId, AfterJson) VALUES (N'SaveTemplate
 
             await tx.CommitAsync(ct);
             return Results.Ok(new { id = key, templateId, version = ver });
+        });
+
+        // delete a template with its boxes and versions (cascade). Pages keep their values; unverified pages are matched again in the app.
+        api.MapDelete("/templates/{key:int}", async (int key, Db db, CancellationToken ct) =>
+        {
+            await using var c = await db.OpenAsync(ct);
+            var r = await c.QuerySingleOrDefaultAsync<(int Id, string Name)?>(
+                "SELECT TemplateId, Name FROM xiq.Templates WHERE TemplateKey = @Key;", new { Key = key });
+            if (r is null) return Results.NotFound(new { error = "Template not found." });
+            await c.ExecuteAsync(@"DELETE xiq.Templates WHERE TemplateId = @Id;
+INSERT xiq.AuditLog (Action, Entity, EntityId, BeforeJson) VALUES (N'DeleteTemplate', N'Template', @Id, (SELECT @Name AS name FOR JSON PATH, WITHOUT_ARRAY_WRAPPER));",
+                new { r.Value.Id, r.Value.Name });
+            return Results.Ok(new { deleted = key });
         });
 
         api.MapGet("/templates/{key:int}/versions", async (int key, Db db) =>

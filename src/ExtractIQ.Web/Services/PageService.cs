@@ -31,8 +31,10 @@ public sealed record PageResult(int Id, List<FlagOut> Sflags, IntelResult? Intel
 public sealed class PageService
 {
     private readonly IntelService _intel;
+    private readonly StorageService _st;
+    private readonly ILogger<PageService> _log;
 
-    public PageService(IntelService intel) => _intel = intel;
+    public PageService(IntelService intel, StorageService st, ILogger<PageService> log) { _intel = intel; _st = st; _log = log; }
 
     private static string? Field(JsonObject state, string name) =>
         J.Clean(J.Str(state["fields"]?[name]?["v"]));
@@ -61,20 +63,24 @@ public sealed class PageService
     public async Task<PageResult> SaveAsync(SqlConnection c, PageSave p, RuleSet rules, CancellationToken ct)
     {
         await using var tx = (SqlTransaction)await c.BeginTransactionAsync(ct);
+        var gone = new List<string>();   // stored PDFs of replaced copies removed by this save
         try
         {
-            var r = await SaveCoreAsync(c, tx, p, rules);
+            var r = await SaveCoreAsync(c, tx, p, rules, gone);
             await tx.CommitAsync(ct);
+            if (gone.Count > 0) Api.WorkspaceApi.DeleteFiles(_st, gone, _log);
             return r;
         }
         catch
         {
-            await tx.RollbackAsync(CancellationToken.None);
+            // after a deadlock (1205) SQL Server has already rolled back and the transaction is finished: rolling back again would
+            // throw "This SqlTransaction has completed" and hide the deadlock from Db.RetryDeadlockAsync, so the save would not be retried
+            try { await tx.RollbackAsync(CancellationToken.None); } catch (InvalidOperationException) { }
             throw;
         }
     }
 
-    private async Task<PageResult> SaveCoreAsync(SqlConnection c, SqlTransaction tx, PageSave p, RuleSet rules)
+    private async Task<PageResult> SaveCoreAsync(SqlConnection c, SqlTransaction tx, PageSave p, RuleSet rules, List<string> gone)
     {
         var s = p.State;
         var facts = Facts(s);
@@ -248,6 +254,37 @@ VALUES (@PageId, @FieldName, @Value, @ValuesJson, @Source, @Confidence, @Pattern
 VALUES (@PageId, @Seq, @RevCode, @Description, @DatePrinted, @DateIso, @ByText, @IsLatest, @RevRank, @X0Mm, @Y0Mm, @X1Mm, @Y1Mm, @IsManual);", list, tx);
         }
 
+        // comments and markups read from the sheet (the table comes with patch_2026-12-17; without it they stay in the page state only)
+        if (await c.ExecuteScalarAsync<int?>("SELECT OBJECT_ID(N'xiq.PageComments');", transaction: tx) is not null)
+        {
+            await c.ExecuteAsync("DELETE xiq.PageComments WHERE PageId = @PageId;", new { PageId = pageId }, tx);
+            if (s["markups"] is JsonArray marks && marks.Count > 0)
+            {
+                var list = marks.OfType<JsonObject>().Select((m, i) =>
+                {
+                    var b = J.Box(m["box"]);
+                    return (object)new
+                    {
+                        PageId = pageId,
+                        Seq = i + 1,
+                        Kind = J.Cut(J.Clean(J.Str(m["kind"])) ?? "Markup", 30),
+                        Source = J.Cut(J.Clean(J.Str(m["src"])) ?? "Drawn", 12),
+                        CommentText = J.Clean(J.Str(m["text"])),
+                        AboutText = J.Clean(J.Str(m["about"])),
+                        NearSeq = J.Int(m["near"]),
+                        Author = J.Cut(J.Clean(J.Str(m["author"])), 200),
+                        CommentDate = J.Cut(J.Clean(J.Str(m["date"])), 40),
+                        Colour = J.Cut(J.Clean(J.Str(m["color"])), 9),
+                        LineWidthMm = J.Num(m["lw"]),
+                        X0 = b?[0], Y0 = b?[1], X1 = b?[2], Y1 = b?[3]
+                    };
+                }).ToList();
+                if (list.Count > 0)
+                    await c.ExecuteAsync(@"INSERT xiq.PageComments (PageId, Seq, Kind, Source, CommentText, AboutText, NearSeq, Author, CommentDate, Colour, LineWidthMm, X0, Y0, X1, Y1)
+VALUES (@PageId, @Seq, @Kind, @Source, @CommentText, @AboutText, @NearSeq, @Author, @CommentDate, @Colour, @LineWidthMm, @X0, @Y0, @X1, @Y1);", list, tx);
+            }
+        }
+
         // checks made in the browser
         await c.ExecuteAsync("DELETE xiq.PageFlags WHERE PageId = @PageId AND Source = N'App';", new { PageId = pageId }, tx);
         if (s["flags"] is JsonArray flags && flags.Count > 0)
@@ -264,7 +301,7 @@ VALUES (@PageId, @Seq, @RevCode, @Description, @DatePrinted, @DateIso, @ByText, 
 
         // drawing intelligence + register checks, then the register itself
         var (sflags, intel) = await ApplyIntelAsync(c, tx, pageId, facts, rules);
-        var inReg = await SyncRegisterAsync(c, tx, pageId, status, facts);
+        var inReg = await SyncRegisterAsync(c, tx, pageId, status, facts, gone);
         return new PageResult(p.Id, sflags, intel, inReg, null);
     }
 
@@ -291,9 +328,15 @@ WHERE dw.DrawingNumber = @Dwg AND di.PageId <> @PageId;", new { Dwg = dn, PageId
             if (issues.Count > 0)
             {
                 var rev = IntelService.Norm(facts.Revision);
-                if (issues.Any(i => IntelService.Norm(i.Revision) == rev && !string.Equals(i.Sha256, sha, StringComparison.OrdinalIgnoreCase)))
+                // another copy of a revision already accepted (same file or another): kept as its own version, nothing is replaced
+                var copies = issues.Count(i => IntelService.Norm(i.Revision) == rev);
+                if (copies > 0)
+                {
+                    var same = issues.Any(i => IntelService.Norm(i.Revision) == rev && string.Equals(i.Sha256, sha, StringComparison.OrdinalIgnoreCase));
                     intel.Flags.Add(new ServerFlag("SAME_REV_CHANGED", "Revision",
-                        $"Revision {facts.Revision} of {dn} is already in the register from a different file."));
+                        $"Copy {copies + 1} of revision {facts.Revision}: {dn} revision {facts.Revision} is already accepted {(copies == 1 ? "once" : copies + " times")}{(same ? " (also from this same file)" : "")}. "
+                        + "Accepting keeps this sheet as its own version; nothing is replaced."));
+                }
                 var maxRank = issues.Max(i => i.RevRank);
                 if (intel.RevRank is not null && maxRank is not null && intel.RevRank < maxRank)
                 {
@@ -350,12 +393,19 @@ VALUES (@PageId, @NumberFormatId, @Project, @Discipline, @DisciplineFromTitle, @
         return (outFlags, intel);
     }
 
-    /// <summary>A page is in the register while it is verified and has a drawing number.</summary>
-    public static async Task<bool> SyncRegisterAsync(SqlConnection c, SqlTransaction tx, int pageId, string status, PageFacts facts)
+    /// <summary>
+    /// A page is in the register while it is verified and has a drawing number. Every acceptance is also kept for good as a version
+    /// (xiq.DrawingVersions), with its changes from the previous version worked out here. Nothing earlier is removed, so
+    /// <paramref name="gone"/> stays empty (kept for callers that delete stored PDFs after their commit).
+    /// </summary>
+    public static async Task<bool> SyncRegisterAsync(SqlConnection c, SqlTransaction tx, int pageId, string status, PageFacts facts, List<string>? gone = null)
     {
         if (status == "Verified" && J.Clean(facts.DrawingNumber) is not null)
         {
-            await c.ExecuteAsync("EXEC xiq.usp_SaveToRegister @PageId = @PageId;", new { PageId = pageId }, tx);
+            var paths = await c.QueryAsync<string>("EXEC xiq.usp_SaveToRegister @PageId = @PageId;", new { PageId = pageId }, tx);
+            gone?.AddRange(paths);
+            try { await VersionService.FillChangesAsync(c, tx, pageId: pageId); }
+            catch (SqlException) { /* worked out again when the versions are listed */ }
             return true;
         }
         await c.ExecuteAsync("EXEC xiq.usp_RemoveFromRegister @PageId = @PageId;", new { PageId = pageId }, tx);

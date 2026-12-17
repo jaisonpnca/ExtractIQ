@@ -161,7 +161,7 @@ ELSE INSERT xiq.Settings ([Key], Value) VALUES (N'Scale.Standard', @V);", new { 
         });
 
         // run drawing intelligence and the register checks again on every page
-        api.MapPost("/rerun", async (Db db, RuleCache rc, PageService ps, CancellationToken ct) =>
+        api.MapPost("/rerun", async (Db db, RuleCache rc, PageService ps, StorageService st, ILogger<StorageService> log, CancellationToken ct) =>
         {
             rc.Invalidate();
             var rules = await rc.GetAsync(ct);
@@ -175,8 +175,10 @@ SELECT p.PageId, p.Status, r.StateJson FROM xiq.Pages p LEFT JOIN xiq.PageRaw r 
                 var facts = PageService.Facts(state);
                 await using var tx = (SqlTransaction)await c.BeginTransactionAsync(ct);
                 await ps.ApplyIntelAsync(c, tx, p.PageId, facts, rules);
-                await PageService.SyncRegisterAsync(c, tx, p.PageId, p.Status, facts);
+                var gone = new List<string>();
+                await PageService.SyncRegisterAsync(c, tx, p.PageId, p.Status, facts, gone);
                 await tx.CommitAsync(ct);
+                if (gone.Count > 0) WorkspaceApi.DeleteFiles(st, gone, log);
                 done++;
             }
             return Results.Ok(new { pages = done });

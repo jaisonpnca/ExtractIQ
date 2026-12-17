@@ -6,7 +6,7 @@ ExtractIQ reads drawing title blocks and revision tables from PDFs, checks them,
 |---|---|
 | `db/ExtractIQ_Database.sql` | Creates the `ExtractIQ` database (schema `xiq`) with seed data |
 | `src/ExtractIQ.Web` | ASP.NET Core .NET 10 app: the API plus the web page (`wwwroot/index.html`) |
-| `build/` | Source of the web page: the v3 app, the local-server layer (`sync.js`) and `build.py`, which joins them |
+| `build/` | Source of the web page: the v3 app, the local-server layer (`sync.js`) and `build.js` (Node), which joins them |
 | `docs/` | Workflow and drawing intelligence |
 
 ## 1. Set up the database (SSMS)
@@ -30,6 +30,8 @@ Edit `src/ExtractIQ.Web/appsettings.json`:
   - `localhost` for Developer edition
   - `(localdb)\\MSSQLLocalDB` for LocalDB
 - **Storage.Root:** the folder where the PDFs are kept. Each one is saved as `{batch}\{SHA-256}.pdf`. The folder is created if it does not exist.
+- **Storage.SavePdfs:** `false` by default. The PDFs are not kept; the register keeps the file name and the path of each PDF (the folder path inside a dropped folder). Set `"SavePdfs": true` to keep a copy of every PDF again (needed to open a sheet after the page is reloaded).
+- **Clear workspace** removes the pages shown in the Workspace. Pages already saved to the register stay in the database with all their data and in the register; they are only hidden from the Workspace. Uploading the same PDF again in a later batch replaces the earlier copy and its register entries.
 
 ## 3. Run
 
@@ -84,7 +86,7 @@ The dot at the bottom of the menu shows the state:
 `wwwroot/index.html` is generated, so don't edit it directly. Change `build/ExtractIQ_v3.html` or `build/sync.js`, then run:
 
 ```
-python build/build.py build/ExtractIQ_v3.html
+node build/build.js build/ExtractIQ_v3.html
 ```
 
 ## API (all local)

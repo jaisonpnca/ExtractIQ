@@ -50,7 +50,7 @@ public static class PagesApi
                 }
                 try
                 {
-                    results.Add(await ps.SaveAsync(c, p, rules, ct));
+                    results.Add(await Db.RetryDeadlockAsync(() => ps.SaveAsync(c, p, rules, ct), ct));
                 }
                 catch (Exception ex) when (ex is SqlException or InvalidOperationException or JsonException)
                 {
@@ -61,20 +61,28 @@ public static class PagesApi
             return Results.Ok(results);
         });
 
-        // every page with its words, streamed so large workspaces do not sit in memory
-        api.MapGet("/", async (HttpContext http, Db db, CancellationToken ct) =>
+        // every page with its words, streamed so large workspaces do not sit in memory.
+        // ?register=true returns instead every page that is in the register (including pages hidden by Clear workspace), for the full-data export.
+        // ?register=true: every page in the register; ?key=n: one page (the register's drawing popup); ?keys=1,2,3: those pages.
+        // &words=false leaves out the words (with wordCount instead): the full-data export lists the register first and then
+        // loads the words a few pages at a time, so hundreds of sheets never travel or sit in memory at once.
+        api.MapGet("/", async (HttpContext http, Db db, bool? register, int? key, string? keys, bool? words, CancellationToken ct) =>
         {
             await using var c = await db.OpenAsync(ct);
             await using var cmd = new SqlCommand($@"
 SELECT p.PageKey, p.DocumentId, d.FileName, r.StateJson,
-    CAST(DECOMPRESS(r.WordsJson) AS nvarchar(max)) AS Words,
+    {(words == false ? "CAST(NULL AS nvarchar(max))" : "CAST(DECOMPRESS(r.WordsJson) AS nvarchar(max))")} AS Words,
     CAST(DECOMPRESS(r.VectorLinesJson) AS nvarchar(max)) AS Lines,
     d.MetaJson,
-    {IntelColumns}
+    {IntelColumns},
+    p.WordCount
 FROM xiq.Pages p
 JOIN xiq.Documents d ON d.DocumentId = p.DocumentId
 LEFT JOIN xiq.PageRaw r ON r.PageId = p.PageId
+WHERE {(key is not null ? "p.PageKey = @Key" : keys is not null ? "p.PageKey IN (SELECT TRY_CAST(value AS int) FROM STRING_SPLIT(@Keys, ','))" : register == true ? "EXISTS (SELECT 1 FROM xiq.DrawingIssues di WHERE di.PageId = p.PageId)" : "p.WorkspaceClearedUtc IS NULL")}
 ORDER BY p.PageId;", c) { CommandTimeout = 600 };
+            if (key is not null) cmd.Parameters.AddWithValue("@Key", key.Value);
+            if (key is null && keys is not null) cmd.Parameters.AddWithValue("@Keys", keys);
 
             http.Response.ContentType = "application/json; charset=utf-8";
             await using var w = new Utf8JsonWriter(http.Response.Body);
@@ -94,6 +102,7 @@ ORDER BY p.PageId;", c) { CommandTimeout = 600 };
                 w.WriteBoolean("inRegister", rd.GetInt32(7) == 1);
                 WriteJson(w, "sflags", rd.IsDBNull(8) ? "[]" : rd.GetString(8));
                 WriteJson(w, "intel", rd.IsDBNull(9) ? null : rd.GetString(9));
+                if (words == false) w.WriteNumber("wordCount", rd.IsDBNull(10) ? 0 : rd.GetInt32(10));
                 w.WriteEndObject();
                 if (++n % 20 == 0) await w.FlushAsync(ct);
             }
@@ -105,7 +114,7 @@ ORDER BY p.PageId;", c) { CommandTimeout = 600 };
         api.MapGet("/intel", async (HttpContext http, Db db, CancellationToken ct) =>
         {
             await using var c = await db.OpenAsync(ct);
-            await using var cmd = new SqlCommand($"SELECT p.PageKey, {IntelColumns} FROM xiq.Pages p ORDER BY p.PageId;", c) { CommandTimeout = 600 };
+            await using var cmd = new SqlCommand($"SELECT p.PageKey, {IntelColumns} FROM xiq.Pages p WHERE p.WorkspaceClearedUtc IS NULL ORDER BY p.PageId;", c) { CommandTimeout = 600 };
             http.Response.ContentType = "application/json; charset=utf-8";
             await using var w = new Utf8JsonWriter(http.Response.Body);
             await using var rd = await cmd.ExecuteReaderAsync(CommandBehavior.SequentialAccess, ct);
