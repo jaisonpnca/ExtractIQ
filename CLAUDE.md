@@ -303,7 +303,7 @@ GET	/api/register	Register
 GET	/api/register/fields	All field values of the latest sheets
 GET	/api/register/{drawingId}/history	Revision history
 GET	/api/register/{drawingId}/versions	Accepted versions (also /api/versions?number=)
-GET	/api/versions/compare?a=&b=	Differences between two versions (&download=1: JSON file for AI, with every difference and, under sheets, all data kept about both sheets: file and PDF details, sheet, extraction, drawing info, checks, fields, revision rows, full text, words with positions, PDF text items and fonts, drawn lines when read)
+GET	/api/versions/compare?a=&b=	Differences between two versions (&download=1: small JSON file for AI, with every difference and the key facts of both sheets (file, sheet, extraction, drawing info, checks, fields, revision rows); about 70 KB, so it can be uploaded or pasted into an AI chat. Copy for AI puts the same text on the clipboard. &download=2: the All data file, several MB, which adds under sheets all data kept about both sheets: file and PDF details, sheet, extraction, drawing info, checks, fields, revision rows, full text, words with positions, PDF text items and fonts, drawn lines when read)
 GET	/api/versions/{id}/pdf	Stored PDF of a version
 GET	/api/register/gaps	Sheet number gaps
 GET	/api/register/summary	Summary

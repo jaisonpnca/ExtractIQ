@@ -3550,6 +3550,18 @@ API.regPopup = async (id, pageKey) => {
    Every acceptance is a version (Revision.Copy: 2.1, 2.2 …), kept for good. Compare by revision (the current copy of each),
    copies of one revision, or any two ticked. The differences are exact (worked out on the server, no AI); Download for AI
    saves the same comparison as JSON, to give to an AI later. */
+/* the comparison for an AI chat: a small file (differences and the key facts of both sheets), the same as text on the clipboard
+   for when a file cannot be uploaded, and the large all-data file (full text, every word with its position, PDF items) */
+API.aiLinks = (a, b) => { const u = API.url + '/versions/compare?a=' + a + '&b=' + b + '&download='; return '<a class="btn sm" href="' + u + '1" title="The differences and the key facts of both sheets as a small JSON file, to give to an AI (never the PDF)">Download for AI</a>' +
+  '<button class="btn sm" data-aicopy="' + u + '1" title="Copy the same comparison as text, to paste into an AI chat when a file cannot be uploaded">Copy for AI</button>' +
+  '<a class="btn sm" href="' + u + '2" title="Everything kept about both sheets: full text, every word with its position, PDF text items, drawn lines. Several MB, too large for most AI chats">All data</a>'; };
+document.addEventListener('click', async e => {
+  const b = e.target.closest && e.target.closest('[data-aicopy]'); if (!b) return;
+  const was = b.textContent; b.disabled = true; b.textContent = 'Copying…';
+  try { const r = await fetch(b.dataset.aicopy); if (!r.ok) throw new Error('the server answered ' + r.status); const t = await r.text(); await navigator.clipboard.writeText(t); toast('Comparison copied (' + Math.max(1, Math.round(t.length / 1024)) + ' KB of text). Paste it into the AI chat.'); }
+  catch (err) { toast('Could not copy the comparison: ' + ((err && err.message) || err)); }
+  finally { b.disabled = false; b.textContent = was; }
+});
 const VS = { id: null, list: [], mode: 'rev', a: null, b: null, rev: null, tick: new Set(), res: null, all: {} };
 const vRev = v => v.Revision == null ? '' : String(v.Revision);
 const vCurOf = r => VS.list.find(v => vRev(v) === r && v.IsCurrent) || VS.list.find(v => vRev(v) === r && !v.WithdrawnAtUtc) || VS.list.find(v => vRev(v) === r);
@@ -3584,7 +3596,7 @@ API.verPaint = () => {
   const cmp = '<div class="vcmp"><div class="row"><b>Compare</b><select class="sel" id="vMode" aria-label="Compare what">' +
     [['rev', 'Revision vs revision'], ['copy', 'Copies of one revision'], ['tick', 'Any two (tick them)']].map(([k, l]) => '<option value="' + k + '"' + (VS.mode === k ? ' selected' : '') + '>' + l + '</option>').join('') + '</select></div>' + pick +
     '<div class="row"><button class="btn sm pri" id="vGo"' + (pair ? '' : ' disabled') + '>Compare</button>' +
-    (pair ? '<a class="btn sm" href="' + API.url + '/versions/compare?a=' + pair[0] + '&b=' + pair[1] + '&download=1" title="The same comparison as a JSON file, to give to an AI later (short text pieces only, never the PDF)">Download for AI</a>' : '') +
+    (pair ? API.aiLinks(pair[0], pair[1]) : '') +
     '<span class="sample">' + L.length + ' version' + (L.length === 1 ? '' : 's') + ' · ' + revs.length + ' revision' + (revs.length === 1 ? '' : 's') + '</span></div></div>';
   const rows = L.map(v => '<div class="vitem' + (v.WithdrawnAtUtc ? ' wd' : '') + '"><div class="vtop"><input type="checkbox" data-vt="' + v.VersionId + '"' + (VS.tick.has(v.VersionId) ? ' checked' : '') + ' aria-label="Tick ' + e(v.Label) + '">' +
     '<b class="mono">' + e(v.Label) + '</b>' + (v.IsCurrent ? '<span class="pill p-ok">Current</span>' : '') + (v.WithdrawnAtUtc ? '<span class="pill p-mute">Withdrawn</span>' : '') + (v.IdenticalTo ? '<span class="pill p-mute">Identical to ' + e(v.IdenticalTo) + '</span>' : '') +
@@ -3774,7 +3786,7 @@ API.cmpPanel = () => {
 API.cmpPaint = () => {
   const R = CP.R, A = R.a, B = R.b, e = v => esc(v == null ? '' : String(v));
   cmo.innerHTML = '<div class="in"><div class="mh"><div style="display:grid;min-width:0"><b style="font:500 18px \'Red Hat Display\',Inter,sans-serif">Compare · ' + e(R.drawingNumber) + '</b><span class="sample">' + e(B.title || A.title || '') + ' · ' + e(cRev(A)) + ' → ' + e(cRev(B)) + '</span></div>' +
-    '<div class="row"><a class="btn sm" href="' + API.url + '/versions/compare?a=' + A.versionId + '&b=' + B.versionId + '&download=1" title="The same comparison as a JSON file, to give to an AI later (short text pieces only, never the PDF)">Download for AI</a><button class="btn sm" data-cx="1">Close</button></div></div>' +
+    '<div class="row">' + API.aiLinks(A.versionId, B.versionId) + '<button class="btn sm" data-cx="1">Close</button></div></div>' +
     '<div class="body"><div class="vbox glass" id="cSheet"></div><aside class="glass cpd" id="cPanel" aria-label="What changed"></aside></div></div>';
   API.cmpSheet(); API.cmpPanel();
 };

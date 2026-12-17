@@ -38,14 +38,17 @@ public static class VersionsApi
             if (va is null || vb is null) return Results.NotFound(new { error = "Version not found." });
             // older first, so "added" means added in the later version
             if (vb.RevRank < va.RevRank || (vb.RevRank == va.RevRank && vb.AcceptedAtUtc < va.AcceptedAtUtc)) (va, vb) = (vb, va);
-            if (download != 1) return Results.Text(VersionService.Compare(va, vb).ToJsonString(), "application/json");
-            // the file for AI: every difference (no cap on the lists) and, under sheets, everything kept about each of the two sheets
+            if (download is not (1 or 2)) return Results.Text(VersionService.Compare(va, vb).ToJsonString(), "application/json");
+            // download=1, the file for AI: every difference (no cap on the lists) and the key facts of the two sheets. Small enough to upload or paste into a chat.
+            // download=2, all data: the same plus everything kept about each sheet (full text, words with positions, PDF text items, drawn lines). Several MB.
+            var full = download == 2;
             var d = VersionService.Compare(va, vb, int.MaxValue);
             d["about"] = "ExtractIQ comparison of two accepted versions of one drawing. a is the earlier version, b the later one. "
                        + "fields: values that differ. revisions: revision table rows added, removed or changed. "
                        + "text: pieces of text on the sheet added in b or removed from a, with zone (Title block / Drawing) and position in mm from the top left. "
                        + "overview: the same changes in plain sentences, grouped by kind, with the places on the sheet (boxes as fractions of the sheet). "
-                       + "sheets.a and sheets.b: all data kept about each sheet. Coordinates: origin at the top left of the sheet as displayed, x to the right, y down. "
+                       + (full ? "" : "sheets.a and sheets.b: the file, sheet size, extraction, drawing info, checks, field values and revision rows of each sheet (the full text and word positions are in the All data file only). ")
+                       + "sheets.a and sheets.b (all data file): all data kept about each sheet. Coordinates: origin at the top left of the sheet as displayed, x to the right, y down. "
                        + "words: t text, x0 y0 x1 y1 as fractions of the sheet width and height, a angle in degrees, h height, ii index of the PDF text item. "
                        + "text_pieces: the words of one line that sit close together, box in mm. "
                        + "pdf.items: the text items as the PDF holds them, each [index, text, x0, y0, x1, y1 (points), font size, angle, font index, direction, end of line, PDF transform, PDF width, PDF height]; "
@@ -53,8 +56,8 @@ public static class VersionsApi
                        + "vector_lines: straight drawn lines, h = [x from, x to, y], v = [y from, y to, x] as fractions; only horizontal and vertical lines, "
                        + "and only when the cell lines of the sheet were read (null otherwise). "
                        + "fields, revisions, full_text and words are frozen with the version; document, sheet, extraction, drawing_info, checks, pdf and vector_lines are read from the page as it is now (page_found false when the page is gone).";
-            d["sheets"] = new JsonObject { ["a"] = await SheetAsync(c, va), ["b"] = await SheetAsync(c, vb) };
-            var name = $"compare_{StorageService.SafeName(vb.DrawingNumber)}_{StorageService.SafeName(va.Label)}_vs_{StorageService.SafeName(vb.Label)}.json";
+            d["sheets"] = new JsonObject { ["a"] = await SheetAsync(c, va, full), ["b"] = await SheetAsync(c, vb, full) };
+            var name = $"compare_{StorageService.SafeName(vb.DrawingNumber)}_{StorageService.SafeName(va.Label)}_vs_{StorageService.SafeName(vb.Label)}{(full ? "_all_data" : "")}.json";
             return Results.File(Encoding.UTF8.GetBytes(d.ToJsonString()), "application/json", name);
         });
 
@@ -76,7 +79,7 @@ public static class VersionsApi
     }
 
     /// <summary>Everything kept about the sheet of one version: the frozen data of the version, and the page, file, checks, PDF text items and drawn lines it came from.</summary>
-    static async Task<JsonObject> SheetAsync(Microsoft.Data.SqlClient.SqlConnection c, VersionService.Version v)
+    static async Task<JsonObject> SheetAsync(Microsoft.Data.SqlClient.SqlConnection c, VersionService.Version v, bool full)
     {
         var r = await c.QueryFirstOrDefaultAsync(@"
 SELECT v.PageKey, v.FileName, v.RelativePath, v.Sha256, v.BatchKey, v.TemplateKey, v.FullText, v.AcceptedBy, v.IdenticalToId, v.PrevVersionId,
@@ -86,13 +89,13 @@ SELECT v.PageKey, v.FileName, v.RelativePath, v.Sha256, v.BatchKey, v.TemplateKe
        (SELECT TOP 1 t.Name FROM xiq.Templates t WHERE t.TemplateKey = v.TemplateKey ORDER BY t.Version DESC) AS TemplateName,
        (SELECT i.* FROM xiq.PageDrawingInfo i WHERE i.PageId = p.PageId FOR JSON PATH, INCLUDE_NULL_VALUES, WITHOUT_ARRAY_WRAPPER) AS InfoJson,
        (SELECT f.Code, f.FieldName, f.Message, f.Source, f.IsResolved, f.RaisedAtUtc FROM xiq.PageFlags f WHERE f.PageId = p.PageId ORDER BY f.PageFlagId FOR JSON PATH, INCLUDE_NULL_VALUES) AS FlagsJson,
-       CAST(DECOMPRESS(w.RawJson) AS nvarchar(max)) AS RawJson,
-       CAST(DECOMPRESS(w.VectorLinesJson) AS nvarchar(max)) AS LinesJson
+       CASE WHEN @Full = 1 THEN CAST(DECOMPRESS(w.RawJson) AS nvarchar(max)) END AS RawJson,
+       CASE WHEN @Full = 1 THEN CAST(DECOMPRESS(w.VectorLinesJson) AS nvarchar(max)) END AS LinesJson
 FROM xiq.DrawingVersions v
 LEFT JOIN xiq.Pages p     ON p.PageId = v.PageId
 LEFT JOIN xiq.Documents d ON d.DocumentId = v.DocumentId
 LEFT JOIN xiq.PageRaw w   ON w.PageId = p.PageId
-WHERE v.VersionId = @Id;", new { Id = v.VersionId });
+WHERE v.VersionId = @Id;", new { Id = v.VersionId, Full = full });
         var o = new JsonObject
         {
             ["version"] = new JsonObject
@@ -126,16 +129,17 @@ WHERE v.VersionId = @Id;", new { Id = v.VersionId });
             ["drawing_info"] = Parse((string?)r?.InfoJson),
             ["checks"] = Parse((string?)r?.FlagsJson) ?? new JsonArray(),
             ["fields"] = Parse(v.FieldsJson) ?? new JsonArray(),
-            ["revisions"] = Parse(v.RevisionsJson) ?? new JsonArray(),
-            ["full_text"] = (string?)r?.FullText,
-            ["words"] = Parse(v.Words) ?? new JsonArray(),
-            ["text_pieces"] = new JsonArray(VersionService.Pieces(v).Select(p => (JsonNode)new JsonObject
-            {
-                ["text"] = p.Text, ["zone"] = p.Zone, ["box_mm"] = new JsonArray(p.X, p.Y, p.X1, p.Y1)
-            }).ToArray()),
-            ["pdf"] = Parse((string?)r?.RawJson),
-            ["vector_lines"] = Parse((string?)r?.LinesJson)
+            ["revisions"] = Parse(v.RevisionsJson) ?? new JsonArray()
         };
+        if (!full) return o;
+        o["full_text"] = (string?)r?.FullText;
+        o["words"] = Parse(v.Words) ?? new JsonArray();
+        o["text_pieces"] = new JsonArray(VersionService.Pieces(v).Select(p => (JsonNode)new JsonObject
+        {
+            ["text"] = p.Text, ["zone"] = p.Zone, ["box_mm"] = new JsonArray(p.X, p.Y, p.X1, p.Y1)
+        }).ToArray());
+        o["pdf"] = Parse((string?)r?.RawJson);
+        o["vector_lines"] = Parse((string?)r?.LinesJson);
         return o;
     }
 

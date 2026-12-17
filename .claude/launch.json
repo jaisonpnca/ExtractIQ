@@ -1,6 +1,8 @@
 {
   "version": "0.0.1",
   "configurations": [
-    { "name": "extractiq", "runtimeExecutable": "dotnet", "runtimeArgs": ["run", "--project", "src/ExtractIQ.Web", "--no-build"], "port": 5080 }
+    { "name": "extractiq", "runtimeExecutable": "dotnet", "runtimeArgs": ["run", "--project", "src/ExtractIQ.Web", "--no-build"], "port": 5080 },
+    { "name": "sobhacde", "runtimeExecutable": "dotnet", "runtimeArgs": ["run", "--project", "C:\\PNC Addins\\Combine\\SobhaCDE\\SobhaCDE.csproj", "--no-build", "--launch-profile", "http"], "port": 8090 },
+    { "name": "sobhacde-vite", "runtimeExecutable": "npm", "runtimeArgs": ["--prefix", "C:\\PNC Addins\\Combine\\SobhaCDE\\ClientApp", "run", "dev"], "port": 5173 }
   ]
 }
