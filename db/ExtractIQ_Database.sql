@@ -347,6 +347,25 @@ CREATE TABLE xiq.PageFlags (
 );
 CREATE INDEX IX_PageFlags_Page ON xiq.PageFlags(PageId, IsResolved);
 
+/* Comments and markups put on a sheet after it was issued: PDF annotations, and markups burned into the page (notes, clouds, boxes, arrows).
+   Read in the browser; positions are fractions of the page (0-1, top-left origin). */
+CREATE TABLE xiq.PageComments (
+    PageCommentId   int IDENTITY PRIMARY KEY,
+    PageId          int NOT NULL REFERENCES xiq.Pages(PageId) ON DELETE CASCADE,
+    Seq             int NOT NULL,                              -- number on the sheet, top to bottom
+    Kind            nvarchar(30) NOT NULL,                     -- Note, Comment, Rectangle, Cloud, Ellipse, Arrow, Line, Freehand, Highlight…
+    Source          nvarchar(12) NOT NULL,                     -- Drawn (burned into the page) / Annotation (PDF comment)
+    CommentText     nvarchar(max) NULL,
+    AboutText       nvarchar(max) NULL,                        -- sheet text the markup surrounds
+    NearSeq         int NULL,                                  -- a note next to another markup
+    Author          nvarchar(200) NULL,                        -- PDF comments only
+    CommentDate     nvarchar(40) NULL,                         -- PDF comments only (ISO)
+    Colour          nvarchar(9) NULL,                          -- #rrggbb
+    LineWidthMm     float NULL,
+    X0 float NULL, Y0 float NULL, X1 float NULL, Y1 float NULL,
+    CONSTRAINT UX_PageComments UNIQUE (PageId, Seq)
+);
+
 /* ---------------------------------------------------------------------
    5. Register: one row per drawing, one row per issue (revision received)
    --------------------------------------------------------------------- */

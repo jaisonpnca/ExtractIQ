@@ -254,6 +254,37 @@ VALUES (@PageId, @FieldName, @Value, @ValuesJson, @Source, @Confidence, @Pattern
 VALUES (@PageId, @Seq, @RevCode, @Description, @DatePrinted, @DateIso, @ByText, @IsLatest, @RevRank, @X0Mm, @Y0Mm, @X1Mm, @Y1Mm, @IsManual);", list, tx);
         }
 
+        // comments and markups read from the sheet (the table comes with patch_2026-12-17; without it they stay in the page state only)
+        if (await c.ExecuteScalarAsync<int?>("SELECT OBJECT_ID(N'xiq.PageComments');", transaction: tx) is not null)
+        {
+            await c.ExecuteAsync("DELETE xiq.PageComments WHERE PageId = @PageId;", new { PageId = pageId }, tx);
+            if (s["markups"] is JsonArray marks && marks.Count > 0)
+            {
+                var list = marks.OfType<JsonObject>().Select((m, i) =>
+                {
+                    var b = J.Box(m["box"]);
+                    return (object)new
+                    {
+                        PageId = pageId,
+                        Seq = i + 1,
+                        Kind = J.Cut(J.Clean(J.Str(m["kind"])) ?? "Markup", 30),
+                        Source = J.Cut(J.Clean(J.Str(m["src"])) ?? "Drawn", 12),
+                        CommentText = J.Clean(J.Str(m["text"])),
+                        AboutText = J.Clean(J.Str(m["about"])),
+                        NearSeq = J.Int(m["near"]),
+                        Author = J.Cut(J.Clean(J.Str(m["author"])), 200),
+                        CommentDate = J.Cut(J.Clean(J.Str(m["date"])), 40),
+                        Colour = J.Cut(J.Clean(J.Str(m["color"])), 9),
+                        LineWidthMm = J.Num(m["lw"]),
+                        X0 = b?[0], Y0 = b?[1], X1 = b?[2], Y1 = b?[3]
+                    };
+                }).ToList();
+                if (list.Count > 0)
+                    await c.ExecuteAsync(@"INSERT xiq.PageComments (PageId, Seq, Kind, Source, CommentText, AboutText, NearSeq, Author, CommentDate, Colour, LineWidthMm, X0, Y0, X1, Y1)
+VALUES (@PageId, @Seq, @Kind, @Source, @CommentText, @AboutText, @NearSeq, @Author, @CommentDate, @Colour, @LineWidthMm, @X0, @Y0, @X1, @Y1);", list, tx);
+            }
+        }
+
         // checks made in the browser
         await c.ExecuteAsync("DELETE xiq.PageFlags WHERE PageId = @PageId AND Source = N'App';", new { PageId = pageId }, tx);
         if (s["flags"] is JsonArray flags && flags.Count > 0)

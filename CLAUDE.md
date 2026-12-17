@@ -71,6 +71,7 @@ Accepted versions	Only accepted data is permanent. Every acceptance is a frozen 
 Compare	Register row popup > Versions & compare: revision vs revision, copies of one revision, or any two. Exact differences (values, revision rows, text added/removed with zone and position) worked out on the server; Download for AI gives the same as JSON. The AI summary comes later (15 Dec). Compare opens its own popup (16 Dec): what changed in plain sentences, changes grouped by kind (room names, areas, levels, dimensions, notes, tags; fixed list in VersionOverview.cs), each marked on the sheet; with both PDFs stored, a before/after slider
 Duplicates	Same number with a different title, and another copy of an accepted revision, are Info notes: Auto allowed, nothing merged (15 Dec)
 Register view	Saved register only. Each sheet of a multi-sheet PDF counts as its own drawing. # column, Template column (empty when no template), filter dropdowns on one line with the search box, column headings to sort, click a row for the sheet and everything read from it (no warnings) (14 Dec)
+Markups	Comments put on a sheet after it was issued are read as markups (17 Dec): PDF annotations, and markups burned into the page (notes, clouds, boxes, arrows). Found by drawing order and how they are drawn, never by colour. Shown in review, the sheet popups, the register (Markups column) and the exports. A markup never blocks Auto. Section 8.5
 Brand	ExtractIQ (not the PNCA team name), in the app and in exports
 
 Rule of thumb: the browser reads and extracts; the server understands and remembers.
@@ -104,7 +105,8 @@ ExtractIQ/
 │  ├─ patch_2026-12-14d_document_indexes.sql
 │  ├─ patch_2026-12-15_accepted_versions.sql
 │  ├─ patch_2026-12-15b_extraction_rules.sql
-│  └─ patch_2026-12-15c_pdf_test_rules.sql
+│  ├─ patch_2026-12-15c_pdf_test_rules.sql
+│  └─ patch_2026-12-17_page_comments.sql
 ├─ docs/ExtractIQ_Concept_Workflow.md
 └─ src/ExtractIQ.Web/
    ├─ Program.cs
@@ -116,7 +118,7 @@ ExtractIQ/
 Setup and run
 SQL Server Express, Developer or LocalDB, plus SSMS.
 New database: run db/ExtractIQ_Database.sql (F5). Check that SELECT * FROM xiq.FieldDefs; SELECT * FROM xiq.Templates; returns 11 fields and 1 template.
-Existing database from before 10 Dec: run db/patch_2026-12-10b_register_all_data.sql (it includes the earlier patch). Then run the 14 Dec patches in order: patch_2026-12-14_truth_synonyms_bench.sql, patch_2026-12-14b_read_committed_snapshot.sql (stop the app first), patch_2026-12-14c_register_replace_and_template.sql, patch_2026-12-14d_document_indexes.sql. Then patch_2026-12-15_accepted_versions.sql (makes a version of every sheet already in the register), then patch_2026-12-15b_extraction_rules.sql (Scale "As indicated", drawing numbers ending in a letter), then patch_2026-12-15c_pdf_test_rules.sql (drawing numbers like 22017-EE-APT-03AB-118A-01 and -200, Stage DM, lift and slide door titles).
+Existing database from before 10 Dec: run db/patch_2026-12-10b_register_all_data.sql (it includes the earlier patch). Then run the 14 Dec patches in order: patch_2026-12-14_truth_synonyms_bench.sql, patch_2026-12-14b_read_committed_snapshot.sql (stop the app first), patch_2026-12-14c_register_replace_and_template.sql, patch_2026-12-14d_document_indexes.sql. Then patch_2026-12-15_accepted_versions.sql (makes a version of every sheet already in the register), then patch_2026-12-15b_extraction_rules.sql (Scale "As indicated", drawing numbers ending in a letter), then patch_2026-12-15c_pdf_test_rules.sql (drawing numbers like 22017-EE-APT-03AB-118A-01 and -200, Stage DM, lift and slide door titles). Then patch_2026-12-17_page_comments.sql (table for markups; the app runs without it, but the register then has no Markups column).
 Set appsettings.json:
 json
 "ConnectionStrings": { "ExtractIQ": "Server=(localdb)\\MSSQLLocalDB;Database=ExtractIQ;Trusted_Connection=True;TrustServerCertificate=True" },
@@ -141,6 +143,7 @@ Excel, CSV, PDF and all-data exports
 Clear workspace (registered pages are hidden, not deleted); re-upload replaces the earlier copy (its register sheets stay until the new ones are accepted)
 Search: term expansion and scan of all loaded pages, highlighted snippets
 Overview dashboard; template editor and template export; Settings including Drawing rules with a number tester
+Markups: PDF comments and markups burned into the sheet, listed per sheet with colour, position and the sheet text they surround
 Browser opens automatically in Development
 5.2 Gaps found in the code
 Gap	Effect
@@ -222,6 +225,16 @@ Rank	Code	Severity	Note
 45	TITLE_CHANGED	Info	Title changed since the previous revision
 40	LOW_CONF	Info	Low confidence
 30	SEQ_GAP	Info	Gap in the sheet numbers of this series
+8.5 Markups (comments on a sheet)
+Read in the browser (findMarkups, annotMarkups, setMarkups in build/ExtractIQ_v3.html), kept on the page as p.markups and saved to xiq.PageComments.
+PDF annotations: every annotation except links, form fields and pop-ups, with type, text, author, date, colour and position.
+Flattened markups (burned into the page by ACC and similar): the reader goes back from the end of the page's drawing commands and takes the whole top-level blocks that only draw (no clipping, no layers, no images) and loose text. A shape counts when its block sets transparency or its line is at least 0.5 mm; text counts when its font is used nowhere earlier on the page. More than 300 such blocks means the page is simply drawn that way, and nothing is reported.
+Kinds: Note, Rectangle, Cloud, Ellipse, Polygon, Arrow, Line, Polyline, Freehand, Highlight (annotations keep their PDF type where there is no match). A rectangle drawn round a note belongs to the note.
+Each shape records the sheet text inside it (about); a note records the nearest shape within 40 mm (near).
+When: at upload for PDFs changed more than 2 minutes after they were made (ModDate against CreationDate), because the pass reads every drawing command of the page. Any other sheet: More > Read markups in the Workspace. p.mkRead = 1 once a page has been searched.
+Tested on one ACC export (three markups found) and five sheets without markups (none reported). Other exporters, arrows and freehand are not tested yet. Handwritten or scanned comments need OCR (out of scope).
+Not built yet: markups in the version comparison (note text already shows there as added text), and approval stamps (e.g. APPROVED BY) as their own kind.
+
 9. Database (ExtractIQ, schema xiq)
 
 The full definition is db/ExtractIQ_Database.sql.
@@ -230,7 +243,7 @@ Group	Objects
 Settings and people	Users, Settings, Projects (provision only)
 Fields and templates	FieldDefs, Templates, TemplateBoxes, TemplateVersions
 Rules	NumberFormats, Disciplines, SheetTypes, RevisionPrefixes, Stages, CheckCodes
-Uploads	Batches, Documents, Pages, PageText, PageRaw, PageFields, PageRevisions, PageDrawingInfo, PageFlags
+Uploads	Batches, Documents, Pages, PageText, PageRaw, PageFields, PageRevisions, PageDrawingInfo, PageFlags, PageComments (markups)
 Register	Drawings, DrawingIssues, DrawingVersions (every acceptance, frozen), AuditLog
 Views	vAttentionQueue, vRegister (R1–R15), vDrawingHistory, vSheetGaps
 Procedures	usp_SaveToRegister, usp_AddVersion, usp_RemoveFromRegister, usp_RefreshDrawing
@@ -290,7 +303,7 @@ GET	/api/register	Register
 GET	/api/register/fields	All field values of the latest sheets
 GET	/api/register/{drawingId}/history	Revision history
 GET	/api/register/{drawingId}/versions	Accepted versions (also /api/versions?number=)
-GET	/api/versions/compare?a=&b=	Differences between two versions (&download=1: JSON file for AI)
+GET	/api/versions/compare?a=&b=	Differences between two versions (&download=1: JSON file for AI, with every difference and, under sheets, all data kept about both sheets: file and PDF details, sheet, extraction, drawing info, checks, fields, revision rows, full text, words with positions, PDF text items and fonts, drawn lines when read)
 GET	/api/versions/{id}/pdf	Stored PDF of a version
 GET	/api/register/gaps	Sheet number gaps
 GET	/api/register/summary	Summary

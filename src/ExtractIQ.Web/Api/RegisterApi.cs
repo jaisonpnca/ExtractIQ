@@ -16,7 +16,12 @@ public static class RegisterApi
         api.MapGet("/", async (Db db) =>
         {
             await using var c = await db.OpenAsync();
-            return Results.Ok(Dicts(await c.QueryAsync("SELECT * FROM xiq.vRegister ORDER BY DrawingNumber;")));
+            // Markups: comments and markups on the latest sheet (table from patch_2026-12-17; without it the column is left out)
+            return Results.Ok(Dicts(await c.QueryAsync(@"
+IF OBJECT_ID(N'xiq.PageComments') IS NULL
+    SELECT * FROM xiq.vRegister ORDER BY DrawingNumber;
+ELSE
+    SELECT r.*, (SELECT COUNT(*) FROM xiq.PageComments pc WHERE pc.PageId = r.LatestPageId) AS Markups FROM xiq.vRegister r ORDER BY r.DrawingNumber;")));
         });
 
         // every field value read from the latest sheet of each drawing (shown as extra columns in the register)

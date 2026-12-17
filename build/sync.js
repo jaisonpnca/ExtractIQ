@@ -48,7 +48,7 @@ API.remoteFile = (id, name, size) => ({
 const API_SKIP = new Set(['words', 'raw', 'cellLines', 'thumb', 'thumbErr', 'docMeta', 'fullText', 'normText', 'sflags', 'intel', 'inReg', 'real', 'docKey']);
 API.state = p => { const o = {}; for (const k in p) if (!API_SKIP.has(k)) o[k] = p[k]; return o; };
 API.sig = p => [p.status, p.tplId, p.score, p.minConf, p.forceTpl || '', p.cellRead || 0, p.projNum || '', p.revsManual ? 1 : 0,
-  JSON.stringify(p.fields), JSON.stringify(p.revs), JSON.stringify(p.flags)].join('\u0001');
+  JSON.stringify(p.fields), JSON.stringify(p.revs), JSON.stringify(p.flags), p.mkRead || 0, JSON.stringify(p.markups || 0)].join('\u0001');
 
 API.hydrate = x => {
   const p = x.state; if (!p || typeof p !== 'object') return null;
@@ -293,7 +293,7 @@ API.regDbHTML = tog => `<div class="wrap full"><div class="vh"><div><h1>Register
   <div class="sample" id="rdbS" style="margin:0 0 10px"></div>
   <div class="panel" style="padding:6px 10px"><div class="tw regw"><table class="regt nb"><thead id="rdh"></thead><tbody id="rdb"><tr><td style="padding:20px;color:var(--mute)">Loading…</td></tr></tbody></table></div></div>
   </div>`;
-const RCOLS = [['DrawingNumber', 'Drawing Number', 'mono nw'], ['Title', 'Title', ''], ['LatestRevision', 'Latest rev', 'nw'], ['LatestStage', 'Stage', 'nw'], ['Discipline', 'Discipline', 'nw'], ['SheetTypeCode', 'Sheet type', 'nw'], ['TemplateName', 'Template', 'nw'], ['Levels', 'Levels', 'nw'], ['IssueCount', 'Revisions received', 'n'], ['FileName', 'File', ''], ['PdfPath', 'PDF path', ''], ['Sheet', 'Sheet', 'nw'], ['Received', 'Received', 'nw'], ['BatchKey', 'Batch', 'nw']];
+const RCOLS = [['DrawingNumber', 'Drawing Number', 'mono nw'], ['Title', 'Title', ''], ['LatestRevision', 'Latest rev', 'nw'], ['LatestStage', 'Stage', 'nw'], ['Discipline', 'Discipline', 'nw'], ['SheetTypeCode', 'Sheet type', 'nw'], ['TemplateName', 'Template', 'nw'], ['Levels', 'Levels', 'nw'], ['IssueCount', 'Revisions received', 'n'], ['Markups', 'Markups', 'n'], ['FileName', 'File', ''], ['PdfPath', 'PDF path', ''], ['Sheet', 'Sheet', 'nw'], ['Received', 'Received', 'nw'], ['BatchKey', 'Batch', 'nw']];
 /* the server sends UTC times without a Z */
 const utcDate = s => s ? new Date(/(Z|[+-]\d\d:?\d\d)$/i.test(String(s)) ? s : s + 'Z') : null;
 const fmtRecv = s => { const d = utcDate(s); return d && !isNaN(d) ? d.toLocaleString([], { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : ''; };
@@ -334,7 +334,7 @@ API.regPrep = () => {
   RG.fb = by; RG.fcols = order.map(n => ['F:' + n, n, 'nw']);
   const cs = rcols();
   RG.rows = (RG.rows || []).map(r => {
-    const x = { ...r, Levels: lvTxt(r.LevelsJson), Sheet: r.PageNo ?? '', PdfPath: r.RelativePath || r.FileName || '', Received: fmtRecv(r.LastIssuedUtc), _t: r.LastIssuedUtc ? +utcDate(r.LastIssuedUtc) : 0 };
+    const x = { ...r, Markups: r.Markups || '', Levels: lvTxt(r.LevelsJson), Sheet: r.PageNo ?? '', PdfPath: r.RelativePath || r.FileName || '', Received: fmtRecv(r.LastIssuedUtc), _t: r.LastIssuedUtc ? +utcDate(r.LastIssuedUtc) : 0 };
     RG.fcols.forEach(c => { x[c[0]] = (by[r.LatestPageId] || {})[c[1]] ?? ''; });
     x._q = cs.map(c => x[c[0]] ?? '').join(' ').toLowerCase();
     return x;
@@ -410,7 +410,7 @@ API.regPopup = async (id, pageKey) => {
     '<div class="fld"><label><span>Template</span><span>' + (p.tplId ? 'score ' + (p.score || 0).toFixed(2) : p.method === 'Pairing' ? 'none · read by labels' : 'none') + '</span></label><input readonly value="' + e(tpl ? tplName(p.tplId) : p.tplId ? 'Template deleted' : '') + '" placeholder="No template"></div>' +
     API.intelHTML(p) +
     (p.projNum ? '<div class="fld"><label><span>Project number</span><span>from the drawing number</span></label><div class="mono">' + e(p.projNum) + '</div></div>' : '') +
-    revsHTML + (fieldsHTML || '<p class="sample">No fields.</p>') +
+    revsHTML + mkHTML(p, 'data-rpm') + (fieldsHTML || '<p class="sample">No fields.</p>') +
     '<div class="ibox"><div class="ih"><b>Revision</b></div><div class="igrid">' + row('On the title block', e(val(p, 'Revision') || cur.Revision || d.LatestRevision)) + row('Latest in the revision table', e(L ? L.rev : I.revTableLatest)) + row('Date', e(L ? L.date : '')) + row('Description', e(L ? L.desc : '')) + row('By', e(L ? L.by : '')) +
       row('Stage', e(I.stageName || I.stage || cur.StageCode)) + row('Issue date', e((cur.IssueDate || d.IssueDate) ? String(cur.IssueDate || d.IssueDate).slice(0, 10) : '')) + row('Revisions received', e(H.length || d.IssueCount)) + '</div></div>' +
     '<div class="ibox"><div class="ih"><b>Location</b></div><div class="igrid">' + row('File', e(p.file)) + row('Folder path', e(d.RelativePath || (p.docMeta || {}).path || '')) + row('Sheet', e(p.pageNo + (p.pages > 1 ? ' of ' + p.pages : ''))) + row('Batch', e(p.batch || d.BatchKey)) +
@@ -418,8 +418,10 @@ API.regPopup = async (id, pageKey) => {
     (H.length ? '<div class="rvb"><div class="rvh"><b>Revisions received</b><span>' + H.length + '</span></div><div class="rvw"><table class="rpt"><thead><tr><th>Rev</th><th>Stage</th><th>Accepted</th><th>File</th><th></th></tr></thead><tbody>' + H.map(h => '<tr' + (h.PageKey === key ? ' class="lt"' : '') + '><td class="mono"><b>' + e(h.Revision) + '</b></td><td>' + e(h.StageCode) + '</td><td class="nw">' + e(fmtRecv(h.ReceivedAtUtc)) + '</td><td style="overflow-wrap:anywhere">' + e(h.FileName) + '</td><td class="nw">' +
       (h.IsLatest ? '<span class="pill p-ok">Latest</span>' : h.IsConflict ? '<span class="pill p-mute">Earlier copy</span>' : '') + (h.PageKey !== key ? ' <button class="btn sm" data-rpshow="' + h.PageKey + '">Show</button>' : '') + '</td></tr>').join('') + '</tbody></table></div></div>' : '') +
     '</div><div class="wdb" id="rpver" hidden></div></aside>';
-  const boxes = () => Object.entries(p.fields || {}).filter(([, f]) => f.box && f.v && String(f.v).length).map(([k, f], i) => ({ box: f.box, name: k, c: COLORS[i % COLORS.length] }));
+  mo.rpHotM = null;
+  const boxes = () => Object.entries(p.fields || {}).filter(([, f]) => f.box && f.v && String(f.v).length).map(([k, f], i) => ({ box: f.box, name: k, c: COLORS[i % COLORS.length] })).concat(mkBoxes(p, mo.rpHotM));
   mo.rpV = mountViewer($('#mvb'), p, { boxes, start: 'tb' });
+  $('#moB').querySelectorAll('[data-rpm]').forEach(x => x.onclick = () => { mo.rpHotM = +x.dataset.rpm; const m = (p.markups || [])[mo.rpHotM]; mo.rpV.paint(); if (m && m.box) mo.rpV.focus(padBox(m.box, .05)); });
 };
 /* ---------- accepted versions of a drawing, and comparing two of them ----------
    Every acceptance is a version (Revision.Copy: 2.1, 2.2 …), kept for good. Compare by revision (the current copy of each),

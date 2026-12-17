@@ -446,6 +446,10 @@ body.still .blob{animation-play-state:paused}
 
 /* revision grid */
 .rvb{padding:10px 0 12px;border-bottom:1px solid var(--line)}
+.mk{display:flex;align-items:flex-start;gap:8px;width:100%;text-align:left;background:rgba(255,255,255,.55);border:1px solid var(--line);border-radius:10px;padding:7px 9px;margin:0 0 6px;font:inherit;color:inherit;cursor:pointer}.mk:hover,.mk:focus-visible{border-color:var(--gold)}
+.mk .mkc{flex:none;width:12px;height:12px;border-radius:3px;margin-top:3px;border:1px solid rgba(0,0,0,.15)}.mk .mkn{flex:none;min-width:16px;font:500 12px 'JetBrains Mono',monospace;color:var(--mute);margin-top:1px}
+.mk .mkx{display:flex;flex-direction:column;gap:2px;min-width:0;font-size:12.5px}.mk .mkx b{font-weight:600}.mk .mkt{font-size:13.5px;overflow-wrap:anywhere}.mk small{color:var(--mute);font-size:11.5px;overflow-wrap:anywhere}
+.wr .mkp{color:var(--goldd)}
 .rvh{display:flex;justify-content:space-between;align-items:baseline;gap:8px;font-size:12.5px;color:var(--mute);margin-bottom:8px}.rvh b{color:var(--ink);font-size:13px}.rvh span b{color:var(--goldd)}
 .rvw{border:1px solid var(--line2);border-radius:14px;overflow:auto;max-height:340px;background:rgba(255,255,255,.7)}
 .rvt{font-size:12.5px;table-layout:fixed;min-width:360px}.rvt th{padding:6px 6px;font-size:11px;position:sticky;top:0;background:rgba(248,247,244,.98)}
@@ -1407,7 +1411,9 @@ async function readOne(f, bid) {
       let annots = []; try { annots = await pg.getAnnotations(); } catch (e) { }
       const words = ENG.itemsToWords(tc.items, vp, PDF.Util);
       const p = finishPage({ id: uid(), file: f.name, pageNo: n, pages: doc.numPages, docKey: key, docMeta: meta, raw: captureRaw(tc, vp, PDF.Util, pg, annots), real: true, words, wMm: vp.width * 25.4 / 72, hMm: vp.height * 25.4 / 72, batch: bid, status: null });
-      ENG.extract(p, CTX()); S.pages.push(p); UP.pages++;
+      ENG.extract(p, CTX());
+      try { await readMarkups(p, pg, vp, annots); } catch (e) { }   // comments and markups put on the sheet
+      S.pages.push(p); UP.pages++;
       if (!WS.sel && WS.batch === bid) WS.sel = p.id;
       pg.cleanup(); schedWs();
     }
@@ -1450,6 +1456,173 @@ async function readCellLines(p, onStep) {
   const r6 = x => Math.round(x * 1e6) / 1e6;
   p.cellLines = { h: h.map(a => a.map(r6)), v: v.map(a => a.map(r6)), ops: n }; return p.cellLines;
 }
+/* MARKUPS-BEGIN */
+/* ---------- markups: comments put on a sheet after it was issued ----------
+   Two kinds are read:
+   - PDF annotations (the PDF tool kept them as comments): type, text, author, date, colour.
+   - Flattened markups (burned into the page when it was exported, e.g. from ACC or Bluebeam). They are the last things drawn on the page:
+     each shape in its own block, the note text in a font nothing else on the sheet uses. They are found by where they sit in the drawing
+     order and how they are drawn, never by their colour.
+   A markup is { kind, text, color, lw (mm), box [x0, y0, x1, y1] as page fractions, src 'Drawn' | 'Annotation', author, date, about }. */
+const MK = { MAX: 300, MIN_LW: 0.5, PATHS: 40 };
+const mkHex = a => '#' + [a[0], a[1], a[2]].map(x => Math.max(0, Math.min(255, Math.round(+x || 0))).toString(16).padStart(2, '0')).join('');
+const mkDate = s => { const m = /D:(\d{4})(\d\d)?(\d\d)?(\d\d)?(\d\d)?(\d\d)?\s*([Zz+\-])?(\d\d)?'?(\d\d)?/.exec(String(s || '')); if (!m) return null; let t = Date.UTC(+m[1], (+m[2] || 1) - 1, +m[3] || 1, +m[4] || 0, +m[5] || 0, +m[6] || 0); if (m[7] === '+' || m[7] === '-') t -= (m[7] === '+' ? 1 : -1) * ((+m[8] || 0) * 60 + (+m[9] || 0)) * 60000; return t; };
+/* a PDF changed well after it was made may carry flattened markups: only those are searched while uploading */
+const mkChanged = info => { const c = mkDate(info && info.CreationDate), m = mkDate(info && info.ModDate); return c != null && m != null && m - c > 120000; };
+function findMarkups(ol, O, vp) {
+  const fn = ol.fnArray, ar = ol.argsArray, n = fn.length, W = vp.width, H = vp.height, VT = vp.transform, I6 = [1, 0, 0, 1, 0, 0];
+  const mul = (a, b) => [a[0] * b[0] + a[2] * b[1], a[1] * b[0] + a[3] * b[1], a[0] * b[2] + a[2] * b[3], a[1] * b[2] + a[3] * b[3], a[0] * b[4] + a[2] * b[5] + a[4], a[1] * b[4] + a[3] * b[5] + a[5]];
+  const set = a => new Set(a.filter(x => x != null));
+  const LOOSE = set([O.beginText, O.endText, O.setFont, O.setTextMatrix, O.moveText, O.showText, O.nextLine, O.setLeading, O.setLeadingMoveText, O.setTextRise, O.setCharSpacing, O.setWordSpacing, O.setHScale, O.setTextRenderingMode, O.setFillRGBColor, O.setStrokeRGBColor, O.setGState, O.setLineWidth, O.setLineCap, O.setLineJoin, O.setMiterLimit, O.setDash, O.dependency]);
+  const BAD = set([O.clip, O.eoClip, O.beginMarkedContent, O.beginMarkedContentProps, O.paintImageXObject, O.paintInlineImageXObject, O.paintImageMaskXObject, O.paintImageXObjectRepeat, O.shadingFill, O.beginAnnotation]);
+  const STROKE = set([O.stroke, O.closeStroke, O.fillStroke, O.eoFillStroke, O.closeFillStroke, O.closeEOFillStroke]), FILL = set([O.fill, O.eoFill, O.fillStroke, O.eoFillStroke, O.closeFillStroke, O.closeEOFillStroke]), CLOSE = set([O.closeStroke, O.closeFillStroke, O.closeEOFillStroke]);
+  /* 1. the tail: going back from the end of the page, whole top-level blocks that only draw, and loose text */
+  const blockOf = new Map(); { const st = []; for (let i = 0; i < n; i++) { if (fn[i] === O.save) st.push(i); else if (fn[i] === O.restore) { const s = st.pop(); if (s != null && !st.length) blockOf.set(i, s); } } }
+  let i = n - 1, blocks = 0;
+  while (i >= 0) {
+    const f = fn[i];
+    if (f === O.restore && blockOf.has(i)) { const s = blockOf.get(i); let paths = 0, ok = true; for (let k = s + 1; k < i; k++) { if (BAD.has(fn[k])) { ok = false; break; } if (fn[k] === O.constructPath) paths++; } if (!ok || paths > MK.PATHS) break; if (++blocks > MK.MAX) return []; i = s - 1; }
+    else if (LOOSE.has(f)) i--; else break;
+  }
+  const tail = i + 1; if (tail >= n) return [];
+  /* 2. replay the page so colours, widths and positions are right, and keep what the tail draws */
+  let ctm = I6, fill = '#000000', stroke = '#000000', lw = 1, CA = 1, ca = 1, font = '', size = 0, tm = I6, tlm = I6, lead = 0, mode = 0, blk = 0;
+  const st = [], pre = new Set(), shapes = [], chars = [], gsBlk = new Set();
+  const push = () => st.push([ctm, fill, stroke, lw, CA, ca, font, size]), pop = () => { const s = st.pop(); if (s) [ctm, fill, stroke, lw, CA, ca, font, size] = s; };
+  for (i = 0; i < n; i++) {
+    const f = fn[i], a = ar[i], T = i >= tail;
+    if (f === O.save) { if (T && !st.length) blk++; push(); }
+    else if (f === O.restore) pop();
+    else if (f === O.transform) ctm = mul(ctm, a);
+    else if (f === O.paintFormXObjectBegin) { push(); if (a && Array.isArray(a[0])) ctm = mul(ctm, a[0]); }
+    else if (f === O.paintFormXObjectEnd) pop();
+    else if (f === O.setFillRGBColor) fill = mkHex(a);
+    else if (f === O.setStrokeRGBColor) stroke = mkHex(a);
+    else if (f === O.setLineWidth) lw = a[0];
+    else if (f === O.setGState) { for (const kv of (a[0] || [])) { if (kv[0] === 'CA') CA = kv[1]; else if (kv[0] === 'ca') ca = kv[1]; else if (kv[0] === 'LW') lw = kv[1]; } if (T && st.length) gsBlk.add(blk); }
+    else if (f === O.setFont) { font = a[0]; size = Math.abs(a[1]); }
+    else if (f === O.setTextRenderingMode) mode = a[0];
+    else if (f === O.setLeading) lead = a[0];
+    else if (f === O.beginText) tm = tlm = I6;
+    else if (f === O.setTextMatrix) tm = tlm = [a[0], a[1], a[2], a[3], a[4], a[5]];
+    else if (f === O.moveText) tm = tlm = mul(tlm, [1, 0, 0, 1, a[0], a[1]]);
+    else if (f === O.setLeadingMoveText) { lead = -a[1]; tm = tlm = mul(tlm, [1, 0, 0, 1, a[0], a[1]]); }
+    else if (f === O.nextLine) tm = tlm = mul(tlm, [1, 0, 0, 1, 0, -lead]);
+    else if (f === O.showText) {
+      let s = '', adv = 0; for (const g of (a[0] || [])) { if (g == null) continue; if (typeof g === 'number') adv -= g * size / 1000; else { s += g.unicode || ''; adv += (g.width || 0) * size / 1000; } }
+      if (!T) pre.add(font);
+      else if (s) { const M = mul(VT, mul(ctm, tm)); chars.push({ s, x: M[4], y: M[5], w: Math.abs(adv) * Math.hypot(M[0], M[1]), h: Math.hypot(M[2], M[3]) * size, ang: Math.atan2(M[1], M[0]), c: fill, font, vis: ca > 0 && mode !== 3 }); }
+      tm = mul(tm, [1, 0, 0, 1, adv, 0]);
+    }
+    else if (T && st.length && f === O.constructPath) {
+      const paint = fn[i + 1], isS = STROKE.has(paint), isF = FILL.has(paint); if (!isS && !isF) continue;
+      const M = mul(VT, ctm), P = (x, y) => [M[0] * x + M[2] * y + M[4], M[1] * x + M[3] * y + M[5]], ops = a[0], c = a[1];
+      let k = 0, cur = null, start = null, pts = 0, subs = 0, len = 0, closed = CLOSE.has(paint), curves = false, rect = false, b = null, first = null, last = null;
+      const add = q => { b = b ? [Math.min(b[0], q[0]), Math.min(b[1], q[1]), Math.max(b[2], q[0]), Math.max(b[3], q[1])] : [q[0], q[1], q[0], q[1]]; if (cur) len += Math.hypot(q[0] - cur[0], q[1] - cur[1]); cur = q; last = q; pts++; };
+      for (const op of ops) {
+        if (op === O.moveTo) { cur = null; const q = P(c[k], c[k + 1]); add(q); start = q; if (!first) first = q; subs++; k += 2; }
+        else if (op === O.lineTo) { add(P(c[k], c[k + 1])); k += 2; }
+        else if (op === O.curveTo) { add(P(c[k], c[k + 1])); add(P(c[k + 2], c[k + 3])); add(P(c[k + 4], c[k + 5])); curves = true; k += 6; }
+        else if (op === O.curveTo2 || op === O.curveTo3) { add(P(c[k], c[k + 1])); add(P(c[k + 2], c[k + 3])); curves = true; k += 4; }
+        else if (op === O.rectangle) { const x = c[k], y = c[k + 1], w = c[k + 2], h = c[k + 3]; cur = null; const q0 = P(x, y); add(q0); add(P(x + w, y)); add(P(x + w, y + h)); add(P(x, y + h)); add(q0); start = q0; if (!first) first = q0; subs++; rect = ops.length <= 2; closed = true; k += 4; }
+        else if (op === O.closePath) { if (cur && start) { len += Math.hypot(start[0] - cur[0], start[1] - cur[1]); cur = start; } closed = true; }
+      }
+      if (!b) continue;
+      if (!closed && first && last && pts > 3 && Math.hypot(first[0] - last[0], first[1] - last[1]) < 0.02 * Math.max(b[2] - b[0], b[3] - b[1])) closed = true;
+      shapes.push({ blk, pts, subs, len, closed, curves, rect, b, sv: isS && CA > 0, fv: isF && ca > 0, c: isS ? stroke : fill, lw: lw * Math.sqrt(Math.abs(ctm[0] * ctm[3] - ctm[1] * ctm[2])) * 25.4 / 72, al: isS ? CA : ca });
+    }
+  }
+  /* 3. one markup per block */
+  const r4 = v => Math.round(v * 1e4) / 1e4, frac = b => [r4(b[0] / W), r4(b[1] / H), r4(b[2] / W), r4(b[3] / H)], marks = [];
+  const byBlk = new Map(); for (const s of shapes) if (s.sv || s.fv) (byBlk.get(s.blk) || byBlk.set(s.blk, []).get(s.blk)).push(s);
+  for (const [bk, ss] of byBlk) {
+    const lwMax = Math.max(...ss.map(s => s.sv ? s.lw : 0)), fillOnly = ss.every(s => !s.sv);
+    if (!(gsBlk.has(bk) || lwMax >= MK.MIN_LW || (fillOnly && ss.some(s => s.al < 1)))) continue;
+    const b = ss.reduce((q, s) => [Math.min(q[0], s.b[0]), Math.min(q[1], s.b[1]), Math.max(q[2], s.b[2]), Math.max(q[3], s.b[3])], [1e9, 1e9, -1e9, -1e9]);
+    const w = b[2] - b[0], h = b[3] - b[1], pts = ss.reduce((q, s) => q + s.pts, 0), subs = ss.reduce((q, s) => q + s.subs, 0), len = ss.reduce((q, s) => q + s.len, 0), curves = ss.some(s => s.curves), ring = ss.some(s => s.closed) || subs >= 6, s0 = ss[0];
+    let kind;
+    if (fillOnly && ss.some(s => s.al < 1)) kind = 'Highlight';
+    else if (ss.length === 1 && s0.rect) kind = 'Rectangle';
+    else if (ss.length >= 2 && ss.some(s => !s.closed && s.pts <= 3) && ss.some(s => s.closed && s.pts <= 5)) kind = 'Arrow';
+    else if (ring && pts >= 20) kind = len / (2 * (w + h) || 1) > 1.12 ? 'Cloud' : 'Ellipse';
+    else if (ring && curves) kind = 'Ellipse';
+    else if (ring) kind = pts <= 6 && Math.abs(len - 2 * (w + h)) < 0.02 * len ? 'Rectangle' : 'Polygon';
+    else if (pts === 2) kind = 'Line';
+    else kind = curves || pts > 8 ? 'Freehand' : 'Polyline';
+    const box = frac(b); if (marks.some(m => m.box.every((v, j) => Math.abs(v - box[j]) < 0.003))) continue;   // the same shape drawn twice (fill, then outline)
+    marks.push({ kind, text: '', color: (ss.find(s => s.sv) || s0).c, lw: Math.round(lwMax * 100) / 100, box, src: 'Drawn' });
+  }
+  /* 4. note text: letters in a font the sheet itself does not use, joined into lines, lines into notes */
+  const lines = [];
+  for (const c of chars) {
+    if (!c.vis || pre.has(c.font) || !(c.h > 0)) continue;
+    const cs = Math.cos(-c.ang), sn = Math.sin(-c.ang), u = c.x * cs - c.y * sn, v = c.x * sn + c.y * cs, L = lines[lines.length - 1];
+    if (L && L.c === c.c && Math.abs(L.ang - c.ang) < 0.03 && Math.abs(v - L.v) < 0.35 * c.h && u - L.u1 > -0.6 * c.h && u - L.u1 < 1.6 * c.h) { if (u - L.u1 > 0.28 * c.h && !/\s$/.test(L.t) && !/^\s/.test(c.s)) L.t += ' '; L.t += c.s; L.u1 = Math.max(L.u1, u + c.w); }
+    else lines.push({ t: c.s, c: c.c, ang: c.ang, u0: u, u1: u + c.w, v, h: c.h });
+  }
+  const notes = [];
+  for (const L of lines) {
+    if (!L.t.trim()) continue;
+    const N = notes[notes.length - 1];
+    if (N && N.c === L.c && Math.abs(N.ang - L.ang) < 0.03 && Math.abs(L.u0 - N.u0) < 3 * L.h && L.v - N.v1 > 0.4 * L.h && L.v - N.v1 < 2.4 * L.h) { N.t += ' ' + L.t.trim(); N.v1 = L.v; N.u1 = Math.max(N.u1, L.u1); N.u0 = Math.min(N.u0, L.u0); }
+    else notes.push({ t: L.t.trim(), c: L.c, ang: L.ang, u0: L.u0, u1: L.u1, v0: L.v, v1: L.v, h: L.h });
+  }
+  for (const N of notes) {
+    const cs = Math.cos(N.ang), sn = Math.sin(N.ang), q = [[N.u0, N.v0 - 0.85 * N.h], [N.u1, N.v0 - 0.85 * N.h], [N.u1, N.v1 + 0.25 * N.h], [N.u0, N.v1 + 0.25 * N.h]].map(([u, v]) => [u * cs - v * sn, u * sn + v * cs]);
+    let box = frac([Math.min(...q.map(p => p[0])), Math.min(...q.map(p => p[1])), Math.max(...q.map(p => p[0])), Math.max(...q.map(p => p[1]))]);
+    const area = (box[2] - box[0]) * (box[3] - box[1]), cx = (box[0] + box[2]) / 2, cy = (box[1] + box[3]) / 2; let lwN = null;
+    const fr = marks.findIndex(m => m.kind === 'Rectangle' && cx > m.box[0] && cx < m.box[2] && cy > m.box[1] && cy < m.box[3] && (m.box[2] - m.box[0]) * (m.box[3] - m.box[1]) < 14 * area);
+    if (fr >= 0) { box = marks[fr].box; lwN = marks[fr].lw; marks.splice(fr, 1); }   // the box drawn round a note belongs to the note
+    marks.push({ kind: 'Note', text: N.t.replace(/\s+/g, ' ').trim(), color: N.c, lw: lwN, box, src: 'Drawn', textMm: Math.round(N.h * 25.4 / 72 * 100) / 100 });
+  }
+  return marks;
+}
+/* PDF annotations as markups (links, form fields and pop-up windows are not comments) */
+function annotMarkups(annots, vp) {
+  const KIND = { FreeText: 'Note', Text: 'Comment', Square: 'Rectangle', Circle: 'Ellipse', Ink: 'Freehand', PolyLine: 'Polyline' }, r4 = v => Math.round(v * 1e4) / 1e4, out = [];
+  for (const a of (annots || [])) {
+    if (!a || !a.subtype || /^(Link|Widget|Popup)$/.test(a.subtype)) continue;
+    let box = null; try { const r = vp.convertToViewportRectangle(a.rect); box = [Math.min(r[0], r[2]) / vp.width, Math.min(r[1], r[3]) / vp.height, Math.max(r[0], r[2]) / vp.width, Math.max(r[1], r[3]) / vp.height].map(r4); } catch (e) { }
+    const text = ((a.contentsObj && a.contentsObj.str) || a.contents || (Array.isArray(a.textContent) ? a.textContent.join(' ') : '') || '').replace(/\s+/g, ' ').trim(), t = mkDate(a.modificationDate || a.creationDate);
+    out.push({ kind: a.inReplyTo ? 'Reply' : (KIND[a.subtype] || a.subtype), text, color: a.color ? mkHex(a.color) : null, lw: a.borderStyle && a.borderStyle.width ? Math.round(a.borderStyle.width * 25.4 / 72 * 100) / 100 : null, box, src: 'Annotation', author: (a.titleObj && a.titleObj.str) || '', date: t != null ? new Date(t).toISOString() : '' });
+  }
+  return out;
+}
+/* MARKUPS-END */
+/* put the markups on the page, top to bottom, each with the sheet text it surrounds */
+function setMarkups(p, drawn, ann) {
+  const all = (ann || []).concat(drawn || []).filter(m => m.box).sort((a, b) => (a.box[1] - b.box[1]) || (a.box[0] - b.box[0]));
+  const own = all.filter(m => m.src === 'Drawn' && m.text).map(m => m.box), inB = (w, b) => { const x = (w.x0 + w.x1) / 2, y = (w.y0 + w.y1) / 2; return x >= b[0] && x <= b[2] && y >= b[1] && y <= b[3]; };
+  const gap = (a, b) => Math.hypot(Math.max(0, a[0] - b[2], b[0] - a[2]) * p.wMm, Math.max(0, a[1] - b[3], b[1] - a[3]) * p.hMm);
+  all.forEach((m, i) => {
+    m.n = i + 1; m.about = ''; m.near = null;
+    if (m.src === 'Drawn' && m.text) { let best = null; all.forEach((o, j) => { if (o === m || o.text) return; const g = gap(m.box, o.box); if (g < 40 && (!best || g < best.g)) best = { g, j }; }); if (best) m.near = best.j + 1; return; }
+    const ws = p.words.filter(w => inB(w, m.box) && !own.some(b => inB(w, b))), ls = ENG.lines(ws).map(s => String(s).trim()).filter(Boolean);
+    m.about = ls.slice(0, 12).join(' · ') + (ls.length > 12 ? ` · (+${ls.length - 12} more lines)` : '');
+  });
+  p.markups = all;
+}
+async function readMarkups(p, pg, vp, annots, force) {
+  const ann = annotMarkups(annots, vp); let drawn = (p.markups || []).filter(m => m.src === 'Drawn');
+  if (force || mkChanged((p.docMeta || {}).pdf_info)) { const ol = await pg.getOperatorList({ annotationMode: 0 }); drawn = findMarkups(ol, PDF.OPS, vp); p.mkRead = 1; }
+  setMarkups(p, drawn, ann);
+}
+/* read the markups of one page again from its PDF (More > Read markups) */
+async function markupsFor(p) {
+  if (!(p && p.real && fileRefs.get(p.docKey))) throw new Error('the PDF file is not available in this session');
+  const doc = await getDoc(p), pg = await doc.getPage(p.pageNo), vp = pg.getViewport({ scale: 1 });
+  let an = []; try { an = await pg.getAnnotations(); } catch (e) { }
+  try { await readMarkups(p, pg, vp, an, true); } finally { try { pg.cleanup(); } catch (e) { } }
+  return p.markups;
+}
+const MKNAME = m => m.kind + (m.src === 'Annotation' ? ' (PDF comment)' : '');
+/* the list of markups shown with a sheet's data; ro = read-only popup */
+function mkHTML(p, attr = 'data-mk') {
+  const M = p.markups || []; if (!M.length && !p.mkRead) return '';
+  const e = v => esc(v == null ? '' : String(v));
+  return `<div class="rvb mkb"><div class="rvh"><b>Markups</b><span>${M.length ? M.length + ' on this sheet' : 'none found on this sheet'}</span></div>${M.map((m, i) => `<button type="button" class="mk" ${attr}="${i}" title="Show on the sheet"><i class="mkc" style="background:${e(m.color || '#888')}"></i><span class="mkn">${m.n || i + 1}</span><span class="mkx"><b>${e(MKNAME(m))}</b>${m.text ? `<span class="mkt">${e(m.text)}</span>` : ''}${m.about ? `<small>Around: ${e(m.about)}</small>` : ''}${m.near ? `<small>Next to markup ${m.near}</small>` : ''}${m.author || m.date ? `<small>${e([m.author, m.date ? String(m.date).slice(0, 10) : ''].filter(Boolean).join(' · '))}</small>` : ''}</span></button>`).join('')}</div>`;
+}
+const mkBoxes = (p, hot) => (p.markups || []).map((m, i) => ({ box: m.box, name: 'Markup ' + (m.n || i + 1), c: m.color || '#888', sel: hot === i }));
 /* put the values found in cells into the page */
 function applyCells(p, res) {
   let n = 0;
@@ -1771,7 +1944,7 @@ function paintChips() {
 const rowDot = p => p.status === 'Verified' ? 'var(--ok)' : p.quality === 'None' ? 'var(--red)' : confCol(p.minConf);
 function itemHTML(p) {
   const A = attention(p), pct = p.quality === 'None' ? '—' : Math.round(p.minConf * 100) + '%';
-  return `<button class="wr ${p.id === WS.sel ? 'on' : ''} ${p.status === 'Verified' ? 'ok' : p.status === 'Auto' ? 'au' : ''} at-${A.sev}" data-wi="${p.id}" title="${esc(p.file)}"><b>${esc(val(p, 'Drawing Number') || p.file)}</b><span class="tl">${esc(String(val(p, 'Title') || p.file))}</span><span class="nt"><span class="pc" title="Extraction confidence: the lowest of the required fields">${pct}</span><span class="atn">${esc(A.note)}</span>${p.pages > 1 ? `<span class="pg2">p${p.pageNo}/${p.pages}</span>` : ''}</span><span class="wx" data-wx="${p.id}" role="button" aria-label="Remove this file from the workspace" title="Remove this file from the workspace">×</span></button>`;
+  return `<button class="wr ${p.id === WS.sel ? 'on' : ''} ${p.status === 'Verified' ? 'ok' : p.status === 'Auto' ? 'au' : ''} at-${A.sev}" data-wi="${p.id}" title="${esc(p.file)}"><b>${esc(val(p, 'Drawing Number') || p.file)}</b><span class="tl">${esc(String(val(p, 'Title') || p.file))}</span><span class="nt"><span class="pc" title="Extraction confidence: the lowest of the required fields">${pct}</span><span class="atn">${esc(A.note)}</span>${(p.markups || []).length ? `<span class="pg2 mkp" title="Comments and markups on this sheet">✎ ${p.markups.length}</span>` : ''}${p.pages > 1 ? `<span class="pg2">p${p.pageNo}/${p.pages}</span>` : ''}</span><span class="wx" data-wx="${p.id}" role="button" aria-label="Remove this file from the workspace" title="Remove this file from the workspace">×</span></button>`;
 }
 function groupsOf(ps) {
   const g = [];
@@ -1827,7 +2000,7 @@ if (WS.preview == null) WS.preview = false;
 function setPreview(on) { WS.preview = on; try { localStorage.setItem('xiq-prev', on ? '1' : '0'); } catch (e) { } WS.shownSel = null; paintPreview(); }
 function openLarge(p) { if (p) openPage(p.id); }
 function openPdfTab(p) { const f = p && fileRefs.get(p.docKey); if (!f) { openLarge(p); return; } const u = URL.createObjectURL(f); const w = window.open(u + '#page=' + p.pageNo, '_blank'); if (!w) { toast('The browser blocked the new tab. Allow pop-ups for this page, or use Open large.'); } setTimeout(() => URL.revokeObjectURL(u), 60000); }
-function pBoxes(p) { const c = fieldColors(p); const b = Object.entries(p.fields || {}).filter(([k]) => c[k]).map(([k, f]) => ({ box: f.box, name: k === 'Revision History' ? 'Revisions' : k, c: c[k], flag: (p.flags || []).some(x => x.field === k), sel: WS.hot === k })); const r = WS.hotRev != null && p.revs && p.revs.rows[WS.hotRev]; if (r && r.box) b.push({ box: r.box, name: 'Rev ' + r.rev, c: '#8a4fb5', sel: true }); return b; }
+function pBoxes(p) { const c = fieldColors(p); const b = Object.entries(p.fields || {}).filter(([k]) => c[k]).map(([k, f]) => ({ box: f.box, name: k === 'Revision History' ? 'Revisions' : k, c: c[k], flag: (p.flags || []).some(x => x.field === k), sel: WS.hot === k })); const r = WS.hotRev != null && p.revs && p.revs.rows[WS.hotRev]; if (r && r.box) b.push({ box: r.box, name: 'Rev ' + r.rev, c: '#8a4fb5', sel: true }); return b.concat(mkBoxes(p, WS.hotMk)); }
 /* light view: the sheet outline with the boxes that were read, drawn instantly with no PDF rendering */
 function liteHTML(p) {
   const bx = pBoxes(p), ar = p.wMm / p.hMm, real = !!(p.real && fileRefs.get(p.docKey));
@@ -1858,6 +2031,7 @@ function paintData() {
    <div class="wact wact2">${ver ? '<button class="btn" id="wReopen">Reopen for edits</button>' : '<button class="btn pri" id="wAcc">✓ Accept</button>'}<details class="wmore"><summary class="btn" title="More actions for this sheet">More ▾</summary><div class="wmenu">
      <button class="btn" id="wRaw" title="Every word, text item, line and annotation with its position on the sheet">Raw data &amp; locations</button>
      ${p.quality !== 'None' && p.real && fileRefs.get(p.docKey) ? `<button class="btn ${p.cellRead ? 'on' : ''}" id="wCell" title="Read the drawn lines of the title block and take each value from the box its label sits in">${p.cellRead ? `✓ ${p.cellRead} values from cells` : 'Read using cell lines'}</button>` : ''}
+     ${p.real && fileRefs.get(p.docKey) ? `<button class="btn ${p.mkRead ? 'on' : ''}" id="wMk" title="Look for comments and markups drawn on this sheet (notes, clouds, boxes, arrows). Done automatically for PDFs that were changed after they were made">${p.mkRead ? `✓ Markups read (${(p.markups || []).length})` : 'Read markups'}</button>` : ''}
      ${p.quality !== 'None' && p.tplId ? '<button class="btn" id="wDes">Adjust template boxes</button>' : ''}
      <button class="btn wrm" data-wx="${p.id}" title="Remove this file from the workspace">Remove this file</button></div></details></div>
    <div class="fld"><label for="wTpl"><span>Template</span><span>${p.tplId ? 'score ' + p.score.toFixed(2) + (p.forceTpl ? ' · chosen' : '') : p.method === 'Pairing' ? 'none · read by labels' : 'no text layer'}</span></label><select id="wTpl" ${p.quality === 'None' ? 'disabled' : ''}><option value="">Auto · ${p.tplId && !p.forceTpl ? esc(tplName(p.tplId)) : 'best match'}</option>${tOpts}</select></div>
@@ -1865,10 +2039,12 @@ function paintData() {
    <div id="wflags">${flagsHTML(p)}</div>
    ${p.projNum ? `<div class="fld"><label><span>Project number</span><span>from the drawing number</span></label><div class="mono">${esc(p.projNum)}</div></div>` : ''}
    <div id="wrv">${revHTML(p)}</div>
+   <div id="wmk">${mkHTML(p)}</div>
    ${fields || '<p class="sample">No fields.</p>'}
   </div><div class="wfoot"><button class="btn sm" id="wPrev" ${ix <= 0 ? 'disabled' : ''}>↑</button><span class="sample">${ix + 1} of ${ps.length}</span><button class="btn sm" id="wNR" style="flex:1;justify-content:center" title="Jump to the next page that needs review (N)">Next to review →</button><button class="btn sm" id="wNext" ${ix >= ps.length - 1 ? 'disabled' : ''}>↓</button></div>`;
   el.querySelectorAll('.fld[data-fk]').forEach(x => { x.onmouseenter = () => { WS.hot = x.dataset.fk; WS.V && WS.V.paint(); }; x.onmouseleave = () => { if (!x.contains(document.activeElement)) { WS.hot = null; WS.V && WS.V.paint(); } }; });
   bindRevGrid(el, p);
+  el.querySelectorAll('[data-mk]').forEach(x => { const i = +x.dataset.mk, m = (p.markups || [])[i]; x.onmouseenter = () => { WS.hotMk = i; WS.V && WS.V.paint(); }; x.onmouseleave = () => { WS.hotMk = null; WS.V && WS.V.paint(); }; x.onclick = () => { WS.hotMk = i; if (WS.V && m && m.box) { WS.V.paint(); WS.V.focus(padBox(m.box, .05)); } }; });
   el.querySelectorAll('[data-wk]').forEach(x => x.addEventListener('focus', () => { WS.hot = x.dataset.wk; const f = p.fields[WS.hot]; if (WS.V) { WS.V.paint(); if (f && f.box && hasV(f)) WS.V.focus(padBox(f.box)); } }));
 }
 function revHTML(p) {
@@ -2017,6 +2193,7 @@ function pageRecord(p) {
     words: p.words.map((w, i) => ({ index: i, text: w.t, bbox_norm: [w.x0, w.y0, w.x1, w.y1].map(r6), bbox_mm: [w.x0 * p.wMm, w.y0 * p.hMm, w.x1 * p.wMm, w.y1 * p.hMm].map(r2), bbox_pt: [w.x0 * W2, w.y0 * H2, w.x1 * W2, w.y1 * H2].map(r2), font_size_pt: r2((w.h || (w.y1 - w.y0)) * H2), angle_deg: w.a || 0, item_index: w.ii ?? null, font: w.ii != null && itemFont.has(w.ii) ? itemFont.get(w.ii).id : null, field: wf[i] })),
     lines: segs.map((s, i) => ({ index: i, text: s.t, word_indexes: s.ws.map(w => wi.get(w)), bbox_norm: [Math.min(...s.ws.map(w => w.x0)), Math.min(...s.ws.map(w => w.y0)), Math.max(...s.ws.map(w => w.x1)), Math.max(...s.ws.map(w => w.y1))].map(r6) })),
     annotations: R.annots || [],
+    markups: (p.markups || []).map(m => ({ number: m.n, kind: m.kind, source: m.src, text: m.text || '', around: m.about || '', next_to_markup: m.near || null, author: m.author || '', date: m.date || '', colour: m.color || null, line_width_mm: m.lw ?? null, bbox_norm: m.box, bbox_mm: m.box ? [m.box[0] * p.wMm, m.box[1] * p.hMm, m.box[2] * p.wMm, m.box[3] * p.hMm].map(r2) : null })), markups_checked: !!p.mkRead,
     extraction: { method: p.method, template_id: p.tplId || null, template: p.tplId ? tplName(p.tplId) : null, match_score: r4(p.score || 0), status: p.status, min_confidence: p.minConf, project_number: p.projId ? pj(p.projId).num : p.projNum || null, project_name: p.projId ? pj(p.projId).name : null, flags: p.flags || [] },
     fields: Object.fromEntries(Object.entries(p.fields || {}).map(([k, f]) => [k, { value: f.v, bbox_norm: f.box ? f.box.map(r6) : null, bbox_mm: f.box ? [f.box[0] * p.wMm, f.box[1] * p.hMm, f.box[2] * p.wMm, f.box[3] * p.hMm].map(r2) : null, source: f.src, confidence: f.conf, required: f.req, pattern_ok: f.patOk, mode: f.mode }])),
     vector_lines: p.cellLines ? { note: 'drawn lines of the page, read with Read using cell lines. h = [x0, x1, y], v = [y0, y1, x] as fractions', h: p.cellLines.h, v: p.cellLines.v } : null,
@@ -2621,6 +2798,7 @@ const DB_SCHEMA = {
   text_items: [['page_id', 'Page'], ['item_index', 'Item number in the PDF'], ['text', 'Text as stored in the PDF'], ['x0_pt', 'Left (pt)'], ['y0_pt', 'Top (pt)'], ['x1_pt', 'Right (pt)'], ['y1_pt', 'Bottom (pt)'], ['font_size_pt', 'Font size'], ['angle_deg', 'Angle'], ['font', 'Font id'], ['font_family', 'Font family'], ['dir', 'Text direction'], ['end_of_line', 'Ends a line'], ['pdf_transform', 'Raw PDF matrix [a,b,c,d,e,f]']],
   fonts: [['page_id', 'Page'], ['font', 'Font id'], ['family', 'Family'], ['ascent', 'Ascent'], ['descent', 'Descent'], ['vertical', 'Vertical text'], ['items', 'Text items using it']],
   annotations: [['page_id', 'Page'], ['subtype', 'Link, Widget, Text…'], ['x0_pt', 'Left (pt)'], ['y0_pt', 'Top (pt)'], ['x1_pt', 'Right (pt)'], ['y1_pt', 'Bottom (pt)'], ['contents', 'Text'], ['title', 'Author'], ['field_name', 'Form field'], ['field_value', 'Form value'], ['url', 'Link']],
+  markups: [['page_id', 'Page'], ['drawing_number', 'Drawing number'], ['number', 'Markup number on the sheet'], ['kind', 'Note, Rectangle, Cloud, Arrow…'], ['source', 'Drawn = burned into the sheet, Annotation = PDF comment'], ['text', 'Comment text'], ['around', 'Sheet text the markup surrounds'], ['author', 'Author (PDF comments only)'], ['date', 'Date (PDF comments only)'], ['colour', 'Colour'], ['line_width_mm', 'Line width (mm)'], ['x0_mm', 'Left (mm)'], ['y0_mm', 'Top (mm)'], ['x1_mm', 'Right (mm)'], ['y1_mm', 'Bottom (mm)']],
   vector_lines: [['page_id', 'Page'], ['direction', 'h = horizontal, v = vertical'], ['from_norm', 'Start (x for h, y for v)'], ['to_norm', 'End'], ['at_norm', 'Position (y for h, x for v)']],
   templates: [['template_id', 'Template'], ['name', 'Name'], ['version', 'Version'], ['width_mm', 'Sheet width'], ['height_mm', 'Sheet height'], ['corner', 'Positions measured from this corner'], ['tolerance_mm', 'Preferred size tolerance'], ['keyword', 'Keyword'], ['priority', 'Priority'], ['active', 'Active'], ['source_file', 'PDF it was drawn on'], ['source_page', 'Page'], ['pages_matched', 'Pages using it'], ['template_json', 'Full template as JSON']],
   template_boxes: [['template_id', 'Template'], ['kind', 'field or anchor'], ['name', 'Field name or anchor label'], ['mode', 'Line mode'], ['x0_norm', 'Left'], ['y0_norm', 'Top'], ['x1_norm', 'Right'], ['y1_norm', 'Bottom'], ['x0_mm_from_right', 'Left edge, mm from the sheet right edge'], ['y0_mm_from_bottom', 'Top edge, mm from the sheet bottom']]
@@ -2640,6 +2818,7 @@ async function buildDB(R, inc) {
     rec.revisions.slice().sort((a, b) => a.order_oldest_first - b.order_oldest_first).forEach((r, i) => T.revisions.push([p.id, dn, 'R' + (i + 1), r.order_oldest_first, r.rev, r.description, r.date, r.date_iso, r.by, r.latest, r.bbox_mm ? r.bbox_mm[0] : null, r.bbox_mm ? r.bbox_mm[1] : null, r.bbox_mm ? r.bbox_mm[2] : null, r.bbox_mm ? r.bbox_mm[3] : null, !!p.revsManual]));
     const ft = rec.full_text || ''; for (let i = 0, part = 1; i < Math.max(1, ft.length); i += 30000, part++) T.page_text.push([p.id, part, ft.slice(i, i + 30000)]);
     rec.fonts.forEach(f => T.fonts.push([p.id, f.id, f.family, f.ascent, f.descent, f.vertical, f.items]));
+    rec.markups.forEach(m => T.markups.push([p.id, dn, m.number, m.kind, m.source, m.text, m.around, m.author, m.date, m.colour, m.line_width_mm, ...(m.bbox_mm || [null, null, null, null])]));
     rec.annotations.forEach(a => T.annotations.push([p.id, a.subtype, ...(a.rect_pt || [null, null, null, null]), a.contents, a.title, a.field_name, a.field_value, a.url]));
     if (inc.words) rec.words.forEach(w => T.words.push([p.id, w.index, w.text, ...w.bbox_norm, ...w.bbox_mm, w.font_size_pt, w.angle_deg, w.font, w.item_index, w.field]));
     if (inc.text_lines) rec.lines.forEach(l => T.text_lines.push([p.id, l.index, l.text, ...l.bbox_norm, l.word_indexes.join(',')]));
@@ -2772,11 +2951,14 @@ function openPage(id, withHits, rawOpen) {
   <dl><dt>Project</dt><dd>${p.projId ? esc(pj(p.projId).num + ' · ' + pj(p.projId).name) : '<span style="color:var(--red)">None</span>'}</dd><dt>Template</dt><dd>${p.tplId ? esc(tplName(p.tplId)) : p.method === 'Pairing' ? 'None, read by labels' : 'None'}</dd><dt>File</dt><dd>${esc(p.file)}${p.pages > 1 ? ' · page ' + p.pageNo : ''}</dd><dt>Stored at</dt><dd class="mono">Storage\\${esc(p.projId ? pj(p.projId).num : '_unassigned')}\\${esc(p.batch)}\\</dd></dl>
   ${p.flags.map(f => `<div class="flag ${f.sev === 'Error' ? 'p-err' : 'p-warn'}">${esc(f.msg)}</div>`).join('')}
   <div>${fs.map(([k, f]) => `<div class="fv"><span>${esc(k)}</span>${esc(Array.isArray(f.v) ? f.v.join(' | ') : f.v)}</div>`).join('') || '<p class="sample">No values extracted.</p>'}</div>
+  ${mkHTML(p, 'data-mom')}
   <div class="row"><button class="btn sm" data-mraw="${p.id}">Raw data</button>${p.status === 'NeedsReview' ? `<button class="btn sm pri" data-goreview="${p.id}">Review this page</button>` : ''}${p.quality !== 'None' ? `<button class="btn sm" data-mfix="${p.id}">${p.tplId ? 'Adjust template' : 'Create template'}</button>` : ''}</div></aside>`;
   const T = withHits && SQ.terms ? SQ.terms : [];
   const hits = () => { if (!T.length) return []; const out = []; const ws = p.words; for (let i = 0; i < ws.length; i++) { for (const t of T) { const tk = t.split(' '); let ok = true; for (let k = 0; k < tk.length; k++) if (!ws[i + k] || ENG.norm(ws[i + k].t) !== tk[k]) { ok = false; break; } if (ok) for (let k = 0; k < tk.length; k++) out.push(ws[i + k]); } } return out; };
-  const boxes = () => withHits ? [] : Object.entries(p.fields || {}).filter(([, f]) => f.box && f.v && String(f.v).length).map(([k, f], i) => ({ box: f.box, name: k, c: COLORS[i % COLORS.length] }));
-  mo.classList.add('show'); mountViewer($('#mvb'), p, { boxes, hits, start: withHits && hits().length ? 'hits' : 'tb', rawOpen });
+  let hotM = null;
+  const boxes = () => withHits ? [] : Object.entries(p.fields || {}).filter(([, f]) => f.box && f.v && String(f.v).length).map(([k, f], i) => ({ box: f.box, name: k, c: COLORS[i % COLORS.length] })).concat(mkBoxes(p, hotM));
+  mo.classList.add('show'); const MV = mountViewer($('#mvb'), p, { boxes, hits, start: withHits && hits().length ? 'hits' : 'tb', rawOpen });
+  $('#moB').querySelectorAll('[data-mom]').forEach(x => x.onclick = () => { hotM = +x.dataset.mom; const m = (p.markups || [])[hotM]; MV.paint(); if (m && m.box) MV.focus(padBox(m.box, .05)); });
 }
 $('#moX').onclick = () => mo.classList.remove('show'); mo.onclick = e => { if (e.target === mo) { mo.classList.remove('show'); return; } const g = e.target.closest('[data-goreview],[data-mfix],[data-mraw]'); if (!g) return; if (g.dataset.mraw) { openRaw(S.pages.find(x => x.id === +g.dataset.mraw)); return; } mo.classList.remove('show'); const pp = S.pages.find(x => x.id === +(g.dataset.goreview || g.dataset.mfix)); if (g.dataset.goreview) { WS.batch = 'all'; WS.filter = 'all'; WS.q = ''; WS.sel = pp.id; if (location.hash === '#upload') render(); else location.hash = 'upload'; } else openDesigner(pp.id, pp.tplId || null); };
 
@@ -2836,6 +3018,7 @@ view.addEventListener('click', e => {
   if (id === 'wAcc') acceptPage(pageById(WS.sel));
   if (id === 'wReopen') { const p = pageById(WS.sel); p.status = null; ENG.checks(p, CTX()); updateItem(p); paintChips(); paintData(); badges(); }
   if (id === 'wRaw') openRaw(pageById(WS.sel));
+  if (id === 'wMk') { const p = pageById(WS.sel); t.disabled = true; t.textContent = 'Reading markups…'; markupsFor(p).then(M => { if (WS.sel === p.id) { paintPreview(); paintData(); } updateItem(p); schedWs(); toast(M.length ? `${M.length} markup${M.length === 1 ? '' : 's'} found on this sheet` : 'No markups found on this sheet'); }, e => { toast('Could not read the markups: ' + e.message); if (WS.sel === p.id) paintData(); }); return; }
   if (id === 'wCell') { const p = pageById(WS.sel); t.disabled = true; t.textContent = 'Reading lines…'; cellsFor(p).then(res => { const n = applyCells(p, res); if (WS.sel === p.id) { paintPreview(); paintData(); } updateItem(p); paintChips(); badges(); toast(n ? `${n} values read from the cells their labels sit in` : 'No labelled cells found. Check the field labels in Settings.'); }, e => { toast('Could not read the lines: ' + e.message); if (WS.sel === p.id) paintData(); }); }
   if (id === 'wDes') { const p = pageById(WS.sel); openDesigner(p.id, p.tplId || null); }
   if (id === 'wPrev') moveSel(-1); if (id === 'wNext') moveSel(1); if (id === 'wNR') nextReview();

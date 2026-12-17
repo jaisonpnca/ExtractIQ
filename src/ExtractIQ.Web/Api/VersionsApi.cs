@@ -38,13 +38,24 @@ public static class VersionsApi
             if (va is null || vb is null) return Results.NotFound(new { error = "Version not found." });
             // older first, so "added" means added in the later version
             if (vb.RevRank < va.RevRank || (vb.RevRank == va.RevRank && vb.AcceptedAtUtc < va.AcceptedAtUtc)) (va, vb) = (vb, va);
-            var d = VersionService.Compare(va, vb);
-            if (download != 1) return Results.Text(d.ToJsonString(), "application/json");
+            if (download != 1) return Results.Text(VersionService.Compare(va, vb).ToJsonString(), "application/json");
+            // the file for AI: every difference (no cap on the lists) and, under sheets, everything kept about each of the two sheets
+            var d = VersionService.Compare(va, vb, int.MaxValue);
             d["about"] = "ExtractIQ comparison of two accepted versions of one drawing. a is the earlier version, b the later one. "
                        + "fields: values that differ. revisions: revision table rows added, removed or changed. "
-                       + "text: pieces of text on the sheet added in b or removed from a, with zone (Title block / Drawing) and position in mm from the top left.";
+                       + "text: pieces of text on the sheet added in b or removed from a, with zone (Title block / Drawing) and position in mm from the top left. "
+                       + "overview: the same changes in plain sentences, grouped by kind, with the places on the sheet (boxes as fractions of the sheet). "
+                       + "sheets.a and sheets.b: all data kept about each sheet. Coordinates: origin at the top left of the sheet as displayed, x to the right, y down. "
+                       + "words: t text, x0 y0 x1 y1 as fractions of the sheet width and height, a angle in degrees, h height, ii index of the PDF text item. "
+                       + "text_pieces: the words of one line that sit close together, box in mm. "
+                       + "pdf.items: the text items as the PDF holds them, each [index, text, x0, y0, x1, y1 (points), font size, angle, font index, direction, end of line, PDF transform, PDF width, PDF height]; "
+                       + "pdf.fonts, pdf.annots, pdf.page: fonts, annotations and page box. "
+                       + "vector_lines: straight drawn lines, h = [x from, x to, y], v = [y from, y to, x] as fractions; only horizontal and vertical lines, "
+                       + "and only when the cell lines of the sheet were read (null otherwise). "
+                       + "fields, revisions, full_text and words are frozen with the version; document, sheet, extraction, drawing_info, checks, pdf and vector_lines are read from the page as it is now (page_found false when the page is gone).";
+            d["sheets"] = new JsonObject { ["a"] = await SheetAsync(c, va), ["b"] = await SheetAsync(c, vb) };
             var name = $"compare_{StorageService.SafeName(vb.DrawingNumber)}_{StorageService.SafeName(va.Label)}_vs_{StorageService.SafeName(vb.Label)}.json";
-            return Results.File(Encoding.UTF8.GetBytes(d.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true })), "application/json", name);
+            return Results.File(Encoding.UTF8.GetBytes(d.ToJsonString()), "application/json", name);
         });
 
         app.MapGet("/api/versions/{id:int}/pdf", async (int id, Db db, StorageService st) =>
@@ -56,6 +67,76 @@ public static class VersionsApi
             if (!File.Exists(full)) return Results.NotFound(new { error = "The stored PDF is missing from the storage folder.", path = full });
             return Results.File(full, "application/pdf", enableRangeProcessing: true);
         });
+    }
+
+    static JsonNode? Parse(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return null;
+        try { return JsonNode.Parse(json); } catch (System.Text.Json.JsonException) { return json; }
+    }
+
+    /// <summary>Everything kept about the sheet of one version: the frozen data of the version, and the page, file, checks, PDF text items and drawn lines it came from.</summary>
+    static async Task<JsonObject> SheetAsync(Microsoft.Data.SqlClient.SqlConnection c, VersionService.Version v)
+    {
+        var r = await c.QueryFirstOrDefaultAsync(@"
+SELECT v.PageKey, v.FileName, v.RelativePath, v.Sha256, v.BatchKey, v.TemplateKey, v.FullText, v.AcceptedBy, v.IdenticalToId, v.PrevVersionId,
+       d.FileSizeBytes, d.LastModifiedUtc, d.PageCount, d.PdfInfoJson, d.MetaJson, d.UploadedAtUtc,
+       p.PageId, p.WidthPt, p.HeightPt, p.IsoSize, p.Orientation, p.Rotation, p.TextQuality, p.WordCount, p.Method, p.TemplateVersion, p.MatchScore,
+       p.AnchorsFound, p.AnchorsTotal, p.ShiftXMm, p.ShiftYMm, p.CellsRead, p.ProjectNumber, p.MinConfidence, p.Status,
+       (SELECT TOP 1 t.Name FROM xiq.Templates t WHERE t.TemplateKey = v.TemplateKey ORDER BY t.Version DESC) AS TemplateName,
+       (SELECT i.* FROM xiq.PageDrawingInfo i WHERE i.PageId = p.PageId FOR JSON PATH, INCLUDE_NULL_VALUES, WITHOUT_ARRAY_WRAPPER) AS InfoJson,
+       (SELECT f.Code, f.FieldName, f.Message, f.Source, f.IsResolved, f.RaisedAtUtc FROM xiq.PageFlags f WHERE f.PageId = p.PageId ORDER BY f.PageFlagId FOR JSON PATH, INCLUDE_NULL_VALUES) AS FlagsJson,
+       CAST(DECOMPRESS(w.RawJson) AS nvarchar(max)) AS RawJson,
+       CAST(DECOMPRESS(w.VectorLinesJson) AS nvarchar(max)) AS LinesJson
+FROM xiq.DrawingVersions v
+LEFT JOIN xiq.Pages p     ON p.PageId = v.PageId
+LEFT JOIN xiq.Documents d ON d.DocumentId = v.DocumentId
+LEFT JOIN xiq.PageRaw w   ON w.PageId = p.PageId
+WHERE v.VersionId = @Id;", new { Id = v.VersionId });
+        var o = new JsonObject
+        {
+            ["version"] = new JsonObject
+            {
+                ["version_id"] = v.VersionId, ["label"] = v.Label, ["drawing_number"] = v.DrawingNumber, ["revision"] = v.Revision, ["copy"] = v.CopyNo,
+                ["stage"] = v.StageCode, ["title"] = v.Title, ["issue_date"] = v.IssueDate?.ToString("yyyy-MM-dd"), ["accepted_by"] = (string?)r?.AcceptedBy,
+                ["accepted_utc"] = v.AcceptedAtUtc, ["withdrawn_utc"] = v.WithdrawnAtUtc, ["content_hash"] = v.ContentHash,
+                ["identical_to_version_id"] = (int?)r?.IdenticalToId, ["compared_with_version_id"] = (int?)r?.PrevVersionId
+            },
+            ["page_found"] = r?.PageId is not null,
+            ["document"] = new JsonObject
+            {
+                ["file"] = v.FileName, ["path"] = (string?)r?.RelativePath, ["sha256"] = (string?)r?.Sha256, ["batch"] = v.BatchKey,
+                ["size_bytes"] = (long?)r?.FileSizeBytes, ["last_modified_utc"] = (DateTime?)r?.LastModifiedUtc, ["pages"] = (int?)r?.PageCount,
+                ["uploaded_utc"] = (DateTime?)r?.UploadedAtUtc, ["pdf_stored"] = v.HasPdf,
+                ["pdf_info"] = Parse((string?)r?.PdfInfoJson), ["meta"] = Parse((string?)r?.MetaJson)
+            },
+            ["sheet"] = new JsonObject
+            {
+                ["page"] = v.PageNo ?? 1, ["width_mm"] = v.WidthMm, ["height_mm"] = v.HeightMm, ["width_pt"] = (decimal?)r?.WidthPt, ["height_pt"] = (decimal?)r?.HeightPt,
+                ["iso"] = (string?)r?.IsoSize, ["orientation"] = (string?)r?.Orientation, ["rotation"] = (int?)r?.Rotation,
+                ["text_quality"] = (string?)r?.TextQuality, ["word_count"] = (int?)r?.WordCount
+            },
+            ["extraction"] = new JsonObject
+            {
+                ["method"] = (string?)r?.Method, ["template_key"] = (int?)r?.TemplateKey, ["template"] = (string?)r?.TemplateName, ["template_version"] = (int?)r?.TemplateVersion,
+                ["match_score"] = (decimal?)r?.MatchScore, ["anchors_found"] = (int?)r?.AnchorsFound, ["anchors_total"] = (int?)r?.AnchorsTotal,
+                ["shift_x_mm"] = (decimal?)r?.ShiftXMm, ["shift_y_mm"] = (decimal?)r?.ShiftYMm, ["cells_read"] = (bool?)r?.CellsRead,
+                ["min_confidence"] = (decimal?)r?.MinConfidence, ["project_number"] = (string?)r?.ProjectNumber, ["status"] = (string?)r?.Status
+            },
+            ["drawing_info"] = Parse((string?)r?.InfoJson),
+            ["checks"] = Parse((string?)r?.FlagsJson) ?? new JsonArray(),
+            ["fields"] = Parse(v.FieldsJson) ?? new JsonArray(),
+            ["revisions"] = Parse(v.RevisionsJson) ?? new JsonArray(),
+            ["full_text"] = (string?)r?.FullText,
+            ["words"] = Parse(v.Words) ?? new JsonArray(),
+            ["text_pieces"] = new JsonArray(VersionService.Pieces(v).Select(p => (JsonNode)new JsonObject
+            {
+                ["text"] = p.Text, ["zone"] = p.Zone, ["box_mm"] = new JsonArray(p.X, p.Y, p.X1, p.Y1)
+            }).ToArray()),
+            ["pdf"] = Parse((string?)r?.RawJson),
+            ["vector_lines"] = Parse((string?)r?.LinesJson)
+        };
+        return o;
     }
 
     static async Task<List<Dictionary<string, object?>>> ListAsync(Microsoft.Data.SqlClient.SqlConnection c, string dwg)

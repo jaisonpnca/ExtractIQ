@@ -1,0 +1,6 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    { "name": "extractiq", "runtimeExecutable": "dotnet", "runtimeArgs": ["run", "--project", "src/ExtractIQ.Web", "--no-build"], "port": 5080 }
+  ]
+}
